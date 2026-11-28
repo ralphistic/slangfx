@@ -19,7 +19,20 @@ destination="_site/mega-bezel-preview"
 sudo mkdir -p "$destination/web" "$destination/shaders"
 sudo cp -r "$tmp/src/web/demo" "$tmp/src/web/src" "$tmp/src/web/vendor" "$destination/web/"
 mkdir -p "$tmp/generated"
-gh run download "$validated_run" --repo ralphistic/slangfx --name mega-bezel-precompiled-wgsl --dir "$tmp/generated"
+if ! gh run download "$validated_run" --repo ralphistic/slangfx --name mega-bezel-precompiled-wgsl --dir "$tmp/generated"; then
+  # Artifacts expire; regenerate from the same pinned, validated source.
+  (
+    cd "$tmp/src"
+    npm install --no-save playwright
+    npx playwright install --with-deps chromium
+    python3 -m http.server 8765 > /tmp/mb-pages-compile.log 2>&1 &
+    server=$!
+    trap 'kill "$server" 2>/dev/null || true' EXIT
+    for i in $(seq 1 40); do curl -fsS http://localhost:8765/web/demo/mega-bezel-precompile.html >/dev/null && break || sleep 0.25; done
+    node web/tests/mega-bezel-precompile.mjs
+  )
+  cp "$tmp/src/web/generated/mega-bezel-std.json" "$tmp/generated/"
+fi
 test -s "$tmp/generated/mega-bezel-std.json"
 sudo mkdir -p "$destination/web/generated"
 sudo cp "$tmp/generated/mega-bezel-std.json" "$destination/web/generated/"
