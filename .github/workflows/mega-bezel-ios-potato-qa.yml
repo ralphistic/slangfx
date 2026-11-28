@@ -1,0 +1,40 @@
+name: Potato and v5 preservation with Safari precompiled integration
+on:
+  push:
+    branches: [mega-bezel-ios-potato-regression]
+  workflow_dispatch:
+jobs:
+  potato-unchanged:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check original v5 files exactly match main
+        run: git diff --exit-code origin/main -- web/demo/app-v5.js web/demo/offline-v5.html
+      - name: Check shader regression unit suites
+        run: |
+          node --experimental-default-type=module web/tests/preprocess-mega-bezel.mjs
+          node --experimental-default-type=module web/tests/preset-references.mjs
+      - name: Import exact upstream original shaders
+        run: bash web/tools/import-mega-bezel.sh
+      - name: Check upstream and install browser
+        run: |
+          node --experimental-default-type=module web/tests/mega-bezel-upstream.mjs
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Render original Potato through unchanged live compiler path
+        env:
+          PRESET: MBZ__5__POTATO
+        run: |
+          python3 -m http.server 8765 > /tmp/mb-potato-regression.log 2>&1 &
+          node web/tests/mega-bezel-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mega-bezel-original-potato-after-ios-change
+          path: mega-bezel-smoke.png
