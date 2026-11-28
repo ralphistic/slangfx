@@ -45,6 +45,16 @@ sudo tee "$destination/index.html" >/dev/null <<'HTML'
 <a href="web/demo/offline-mega-bezel.html">Open experimental Mega Bezel exporter</a>
 </html>
 HTML
+# Publish a revision-specific directory so Safari cannot mix old and new ES modules.
+versioned="_site/mega-bezel-precompiled-${revision:0:12}"
+sudo mkdir -p "$versioned"
+sudo cp -a "$destination/." "$versioned/"
+sudo sed -i 's|<h1>Mega Bezel · experimental video exporter</h1>|<h1>Mega Bezel · precompiled c8fbeceb764e</h1>|' "$versioned/web/demo/offline-mega-bezel.html"
+test -s "$versioned/web/generated/mega-bezel-std.json"
+grep -q 'precompiled c8fbeceb764e' "$versioned/web/demo/offline-mega-bezel.html"
+grep -q 'precompiledModules:bundle.modules' "$versioned/web/demo/offline-mega-bezel.js"
+grep -q 'Missing or invalid precompiled shader' "$versioned/web/src/engine.js"
+
 echo "Experimental Mega Bezel preview staged:"
 sudo du -sh "$destination" || true
 test -f "$destination/web/demo/offline-mega-bezel.html"
