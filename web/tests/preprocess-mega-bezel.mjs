@@ -90,4 +90,25 @@ assert.match(colliding.fragmentGlsl, /texture\(sampler2D\(slangfxSamplerArg\d+_t
 // No collision: keep existing naming/rewriting stable.
 assert.match(qualified.fragmentGlsl, /vec4 getColor\(texture2D tex_tex, sampler tex_smp, vec2 uv\)/);
 
+
+// Real CRT Royale sources contain commented-out overloads of functions
+// taking sampler2D tex. These must NOT create a live global sampler alias.
+const commented = preprocessSlang(`#version 450
+#pragma stage vertex
+void main(){ gl_Position=vec4(0.); }
+#pragma stage fragment
+layout(location=0) out vec4 FragColor;
+// inline vec4 unused(const sampler2D tex, vec2 uv) { return texture(tex,uv); }
+/* vec4 alsoUnused(sampler2D tex, vec2 uv) { return texture(tex,uv); } */
+vec4 actual(sampler2D in_sampler, vec2 uv){
+  vec2 tex = uv;
+  return textureLodOffset(in_sampler, tex, 0.0, ivec2(0,0));
+}
+layout(set=0,binding=1) uniform sampler2D Source;
+void main(){ FragColor=actual(Source,vec2(.5)); }
+`);
+assert.match(commented.fragmentGlsl, /vec2 tex = uv;/);
+assert.match(commented.fragmentGlsl, /textureLodOffset\(sampler2D\(in_sampler_tex, in_sampler_smp\), tex, 0\.0, ivec2\(0,0\)\)/);
+assert.match(commented.fragmentGlsl, /\/\/ inline vec4 unused\(const sampler2D tex/);
+
 console.log('Mega Bezel compiler compatibility tests passed');
