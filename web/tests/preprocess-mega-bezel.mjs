@@ -14,7 +14,7 @@ assert.match(stripUnusedFragmentInputs(used), /in float maskFade;/);
 // Actual STD layout: conditional aliases intentionally point to different
 // resources at the same texture binding. The GLSL preprocessor, not the
 // JS rewrite, must determine which one is selected.
-const src = \`#version 450
+const src = `#version 450
 #pragma stage vertex
 layout(location = 0) in vec4 Position;
 layout(location = 0) out vec2 vTexCoord;
@@ -30,7 +30,7 @@ layout(set = 0, binding = 15) uniform sampler2D BR_LayersUnderCRTPassFeedback;
 #define PassFeedback BR_LayersUnderCRTPassFeedback
 #endif
 void main() { FragColor=texture(PassFeedback,vTexCoord); }
-\`;
+`;
 const p = preprocessSlang(src);
 assert.match(p.fragmentGlsl, /#define PassFeedback_tex BR_LayersOverCRTPassFeedback_tex/);
 assert.match(p.fragmentGlsl, /#define PassFeedback_tex BR_LayersUnderCRTPassFeedback_tex/);
