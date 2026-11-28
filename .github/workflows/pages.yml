@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -57,6 +58,8 @@ jobs:
           sudo cp -r shaders _site/shaders
 
       - name: Stage separate pinned Mega Bezel experimental preview
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash web/tools/stage-mega-bezel-preview.sh
 
       - uses: actions/upload-pages-artifact@v3
