@@ -1430,7 +1430,37 @@ offlineButton.onclick = async () => {
   cancel.style.cssText = 'position:fixed;bottom:12px;left:12px;z-index:9999;padding:12px';
   let cancelled = false;
   cancel.onclick = () => { cancelled = true; };
-  document.body.append(cancel);
+  const overlay = document.createElement('section');
+  overlay.setAttribute('role', 'status');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;background:#101216ed;color:white;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:16px;padding:24px;text-align:center;font:16px system-ui';
+  const heading = document.createElement('h2');
+  heading.textContent = 'Offline video export';
+  const detail = document.createElement('div');
+  const bar = document.createElement('progress');
+  bar.max = count; bar.value = 0; bar.style.cssText = 'width:100%;max-width:420px;height:24px';
+  const timing = document.createElement('div');
+  const stage = document.createElement('div');
+  cancel.style.cssText = 'padding:12px;position:static';
+  overlay.append(heading, detail, bar, timing, stage, cancel);
+  document.body.append(overlay);
+  const started = performance.now();
+  let completed = 0, phase = 'Preparing encoder', phaseStart = started;
+  const clock = seconds => {
+    const n = Math.max(0, Math.floor(seconds));
+    return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+  };
+  const refreshProgress = () => {
+    const elapsed = (performance.now() - started) / 1000;
+    const rate = completed / Math.max(elapsed, 0.001);
+    bar.value = completed;
+    detail.textContent = (100 * completed / count).toFixed(1) + '% — ' + completed + ' / ' + count + ' frames';
+    timing.textContent = 'Elapsed ' + clock(elapsed) + (completed && completed < count ? ' • ETA ~' + clock((count - completed) / rate) + ' • ' + rate.toFixed(1) + ' fps' : '');
+    stage.textContent = phase + ' (' + clock((performance.now() - phaseStart) / 1000) + ')';
+  };
+  const setPhase = value => { if (phase !== value) { phase = value; phaseStart = performance.now(); } refreshProgress(); };
+  const progressTimer = setInterval(refreshProgress, 500);
+  cancel.onclick = () => { cancelled = true; cancel.disabled = true; setPhase('Cancelling after current operation'); };
+  refreshProgress();
   offlineBusy = true;
   video.pause();
   playBtn.textContent = 'Play';
@@ -1447,11 +1477,13 @@ offlineButton.onclick = async () => {
       error(e) { failure = e; }
     });
     encoder.configure(config);
+    setPhase('Rebuilding shaders');
     await fx.rebuild();
     if (fx.getLayerInfo().some(l => l.enabled && l.error)) throw new Error('A shader failed to rebuild');
     for (let i = 0; i < count; i++) {
       if (cancelled) throw new Error('Cancelled');
       if (failure) throw failure;
+      setPhase('Rendering frames');
       await seekOffline(Math.min((i + 0.5) / fps, video.duration - 0.000001));
       fx.render(video, i / fps, true);
       const { pixels } = await fx.readPixels();
@@ -1459,12 +1491,18 @@ offlineButton.onclick = async () => {
       const frame = new VideoFrame(pixels, { format: 'RGBA', codedWidth: w, codedHeight: h, timestamp, duration: Math.round((i+1)*1000000/fps)-timestamp });
       try { encoder.encode(frame, { keyFrame: i % 60 === 0 }); } finally { frame.close(); }
       if (encoder.encodeQueueSize > 3) await encoder.flush();
+      completed = i + 1;
+      refreshProgress();
       setStatus('Offline export: ' + (i+1) + ' / ' + count);
       await new Promise(resolve => setTimeout(resolve, 0));
     }
+    setPhase('Finishing video encoding');
     await encoder.flush();
+    if (cancelled) throw new Error('Cancelled');
     if (failure) throw failure;
     if (encoded !== count) throw new Error('Encoder frame count mismatch: ' + encoded + '/' + count);
+    setPhase('Packaging MP4');
+    await new Promise(resolve => setTimeout(resolve, 50));
     muxer.finalize();
     const url = URL.createObjectURL(new Blob([muxer.target.buffer], {type:'video/mp4'}));
     const a = document.createElement('a');
@@ -1476,7 +1514,8 @@ offlineButton.onclick = async () => {
     if (encoder && encoder.state !== 'closed') encoder.close();
     try { await seekOffline(oldTime); } catch {}
     controls.forEach(el => el.inert = false);
-    cancel.remove();
+    clearInterval(progressTimer);
+    overlay.remove();
     offlineBusy = false;
   }
 };
