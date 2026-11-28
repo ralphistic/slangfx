@@ -1,7 +1,7 @@
 name: Validate isolated Mega Bezel Pages preview without deploying
 on:
   push:
-    branches: [mega-bezel-pages-preview]
+    branches: [mega-bezel-pages-preview, mega-bezel-ios-pages-precompiled]
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,4 +33,5 @@ jobs:
           curl -fsS http://localhost:8765/mega-bezel-preview/web/demo/offline-mega-bezel.html >/dev/null
           curl -fsS http://localhost:8765/mega-bezel-preview/web/src/engine.js >/dev/null
           curl -fsS http://localhost:8765/mega-bezel-preview/shaders/upstream/bezel/Mega_Bezel/Presets/MBZ__3__STD.slangp >/dev/null
-          echo 'ISOLATED_IPHONE_PREVIEW_ASSETS_VERIFIED'
+          curl -fsS http://localhost:8765/mega-bezel-preview/web/demo/precompiled/manifest.json | python3 -c 'import json,sys; a=json.load(sys.stdin); assert a["passes"]==30 and a["moduleCount"]>=1'
+          echo 'ISOLATED_IPHONE_PRECOMPILED_ASSETS_VERIFIED'
