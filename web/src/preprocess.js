@@ -164,7 +164,7 @@ export function isolateConflictingSamplerParameters(source) {
     if (closeParen < 0) continue;
     const afterSignature = source.slice(closeParen + 1).match(/^\s*\{/);
     if (!afterSignature) continue; // function prototype, not a definition
-    const openBrace = closeParen + afterSignature[0].length;
+    const openBrace = closeParen + 1 + afterSignature[0].length;
     let depth = 1, bodyEnd = openBrace;
     // Respect comments and strings while matching nested function-body braces.
     let state = 'code';
