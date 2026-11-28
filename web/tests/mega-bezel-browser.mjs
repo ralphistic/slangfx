@@ -4,7 +4,9 @@ try{
 const page=await browser.newPage();
 page.on('console',m=>console.log(m.type(),m.text()));
 page.on('pageerror',e=>console.log(e.stack));
-await page.goto('http://localhost:8765/web/demo/mega-bezel-smoke.html');
+const selected=process.env.PRESET;
+const target='http://localhost:8765/web/demo/mega-bezel-smoke.html'+(selected ? '?preset='+encodeURIComponent(selected) : '');
+await page.goto(target);
 try {
   await page.waitForFunction(()=>window.done===true,{},{timeout:600000});
 } catch (error) {
