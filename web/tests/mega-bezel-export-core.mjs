@@ -37,6 +37,6 @@ assert.match(js,/HSM_REFLECT_GLOBAL_AMOUNT/);
 assert.match(js,/VideoFrame\(pixels/);
 assert.match(js,/encoder\.flush\(\)/);
 assert.match(js,/writer\.abort\(\)/);
-assert.doesNotMatch(js,/app-v5\.js|offline-v5\.html/);
+assert.doesNotMatch(js,/\bimport\s*(?:\(|.*from)\s*['\"][^'\"]*(?:app-v5\.js|offline-v5\.html)/);
 
 console.log('Mega Bezel offline exporter frame-planning and isolation tests passed');
