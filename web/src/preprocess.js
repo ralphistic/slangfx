@@ -138,6 +138,64 @@ function expandAutoParams(src) {
   return text;
 }
 
+/**
+ * A function's combined-sampler parameter has function scope, not file scope.
+ * The later pair-rewriter historically gathered every parameter name into a
+ * global map; if another function declared a vec2 with the same name (e.g.
+ * "tex" in Mega Bezel's HHLP_GetBilinearTextureSample), its UV coordinate
+ * was incorrectly expanded to a texture/sampler pair.
+ *
+ * Alpha-rename ONLY sampler arguments that conflict with non-sampler
+ * declarations elsewhere in the flattened GLSL. Leave the rest untouched.
+ * Editing by original offsets in reverse avoids changing surrounding code.
+ */
+export function isolateConflictingSamplerParameters(source) {
+  const valueDecl = /\b(?:(?:const|in|out|inout|highp|mediump|lowp)\s+)*(?:[biud]?vec[234]|[biud]?mat[234](?:x[234])?|(?:float|double|int|uint|bool)[234]?|samplerCubeShadow)\s+([A-Za-z_]\w*)\b/g;
+  const valueNames = new Set([...source.matchAll(valueDecl)].map(m => m[1]));
+  if (!valueNames.size) return source;
+  const paramDecl = /[(,]\s*(?:(?:const|in|inout)\s+)*sampler2D\s+([A-Za-z_]\w*)/g;
+  const edits = [];
+  let serial = 0;
+  for (const match of source.matchAll(paramDecl)) {
+    const name = match[1];
+    if (!valueNames.has(name)) continue;
+    const afterParam = match.index + match[0].length;
+    const closeParen = source.indexOf(')', afterParam);
+    if (closeParen < 0) continue;
+    const afterSignature = source.slice(closeParen + 1).match(/^\s*\{/);
+    if (!afterSignature) continue; // function prototype, not a definition
+    const openBrace = closeParen + afterSignature[0].length;
+    let depth = 1, bodyEnd = openBrace;
+    // Respect comments and strings while matching nested function-body braces.
+    let state = 'code';
+    for (let i = openBrace; i < source.length; i++) {
+      const ch = source[i], next = source[i + 1];
+      if (state === 'line') { if (ch === '\n') state = 'code'; continue; }
+      if (state === 'block') { if (ch === '*' && next === '/') { state = 'code'; i++; } continue; }
+      if (state === 'string') { if (ch === '\\') { i++; continue; } if (ch === '"') state = 'code'; continue; }
+      if (ch === '/' && next === '/') { state = 'line'; i++; continue; }
+      if (ch === '/' && next === '*') { state = 'block'; i++; continue; }
+      if (ch === '"') { state = 'string'; continue; }
+      if (ch === '{') depth++;
+      if (ch === '}' && --depth === 0) { bodyEnd = i; break; }
+    }
+    if (depth !== 0) continue;
+    let unique;
+    do { unique = 'slangfxSamplerArg' + serial++; } while (source.includes(unique));
+    const nameAt = afterParam - name.length;
+    edits.push({ start: nameAt, end: afterParam, value: unique });
+    const occurrences = new RegExp('\\b' + name + '\\b', 'g');
+    const body = source.slice(openBrace, bodyEnd);
+    for (const hit of body.matchAll(occurrences)) {
+      edits.push({ start: openBrace + hit.index, end: openBrace + hit.index + name.length, value: unique });
+    }
+  }
+  edits.sort((a, b) => b.start - a.start);
+  let result = source;
+  for (const e of edits) result = result.slice(0, e.start) + e.value + result.slice(e.end);
+  return result;
+}
+
 /* Apply the WebGPU rewrites to the full (flattened) source, BEFORE stage
  * splitting so sampler slot numbering is consistent across stages.
  *
@@ -154,7 +212,7 @@ function expandAutoParams(src) {
  *
  * Returns the rewritten text plus the discovered sampler table. */
 function rewriteForWebGPU(src) {
-  let text = expandAutoParams(src);
+  let text = expandAutoParams(isolateConflictingSamplerParameters(src));
   text = text.replace(RESERVED_RE, '$1_sfx');
   text = text.replace(
     /layout\s*\(\s*push_constant\s*\)\s*uniform/g,
