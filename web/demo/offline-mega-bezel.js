@@ -1,0 +1,254 @@
+/* Experimental Mega Bezel STD offline exporter.
+ * This is deliberately isolated from app-v5.js / offline-v5.html.
+ * The first prototype is VIDEO ONLY. Audio preservation is not implemented.
+ */
+import {SlangFx,loadToolchain} from '../src/index.js';
+import {makeFramePlan,containRect,getExportBitrate} from './mega-bezel-export-core.js';
+
+const el = id => document.getElementById(id);
+const video=el('video'),preview=el('preview'),fileInput=el('file');
+const status=el('status'),progress=el('progress');
+const prepareButton=el('prepare'),startButton=el('start'),cancelButton=el('cancel');
+const sizeSelect=el('size'),secondsInput=el('seconds'),reflectionSelect=el('reflection');
+const ROOT=new URL('../../',location.href);
+const PRESET='shaders/upstream/bezel/Mega_Bezel/Presets/MBZ__3__STD.slangp';
+let inputURL=null,fx=null,sourceCanvas=null,sourceContext=null,preparedSize=0,preparedStyle='';
+let toolchainPromise=null,busy=false,cancelRequested=false,activeWriter=null,deviceLost=null;
+const setStatus=message=>{status.textContent=message;console.info('[Mega Bezel export]',message);};
+const delay=()=>new Promise(resolve=>setTimeout(resolve,0));
+function updateButtons() {
+ const hasVideo=Number.isFinite(video.duration)&&video.duration>0&&video.videoWidth>0;
+ prepareButton.disabled=busy||!hasVideo;
+ startButton.disabled=busy||!hasVideo||!fx||preparedSize!==Number(sizeSelect.value)||preparedStyle!==reflectionSelect.value;
+ cancelButton.disabled=!busy;
+}
+function drawCurrentFrame() {
+ const size=sourceCanvas.width,rect=containRect(video.videoWidth,video.videoHeight,size);
+ sourceContext.fillStyle='#000';
+ sourceContext.fillRect(0,0,size,size);
+ sourceContext.drawImage(video,rect.x,rect.y,rect.width,rect.height);
+}
+function seekTo(t) {
+ if(Math.abs(video.currentTime-t)<0.000001&&video.readyState>=2&&!video.seeking)
+   return Promise.resolve();
+ return new Promise((resolve,reject)=>{
+   let timeout;
+   const clean=()=>{
+     clearTimeout(timeout);
+     video.removeEventListener('seeked',onReady);
+     video.removeEventListener('error',onError);
+   };
+   const onReady=()=>{clean();resolve();};
+   const onError=()=>{clean();reject(new Error('Source video could not seek to the requested frame'));};
+   timeout=setTimeout(()=>{clean();reject(new Error('Timed out seeking source video'))},15000);
+   video.addEventListener('seeked',onReady,{once:true});
+   video.addEventListener('error',onError,{once:true});
+   try{video.currentTime=t;}catch(error){clean();reject(error);}
+ });
+}
+function checkAborted() {
+ if(cancelRequested)throw new Error('Export cancelled');
+ if(deviceLost)throw new Error('WebGPU device lost: '+deviceLost);
+}
+async function clearEngine() {
+ const old=fx;
+ fx=null;preparedSize=0;preparedStyle='';
+ if(old)old.destroy();
+ updateButtons();
+}
+async function configureOriginalReflection() {
+ const params=[['HSM_INTRO_WHEN_TO_SHOW',0]];
+ if(reflectionSelect.value==='visible'){
+   params.push(['HSM_NON_INTEGER_SCALE',65],['HSM_BZL_WIDTH',180],['HSM_BZL_HEIGHT',180],['HSM_REFLECT_GLOBAL_AMOUNT',100]);
+ }
+ for(const [key,value] of params)if(fx.setParam(0,key,value)!==1)
+   throw new Error('Missing original upstream Mega Bezel parameter '+key);
+}
+async function prepare() {
+ if(busy)return;
+ busy=true;cancelRequested=false;deviceLost=null;updateButtons();
+ const oldTime=video.currentTime;
+ try {
+   if(!navigator.gpu)throw new Error('This browser does not expose WebGPU. Try an iOS/browser version that supports it.');
+   const size=Number(sizeSelect.value);
+   if(![512,1024,2048].includes(size))throw new Error('Unsupported output size');
+   setStatus('Loading original Mega Bezel shader toolchain…');
+   const toolchain=await (toolchainPromise??=loadToolchain());
+   checkAborted();
+   await clearEngine();
+   sourceCanvas=document.createElement('canvas');
+   sourceCanvas.width=sourceCanvas.height=size;
+   sourceContext=sourceCanvas.getContext('2d',{alpha:false});
+   preview.width=preview.height=size;
+   const get=async path=>{
+     const r=await fetch(new URL(path.replace(/^\/+/,''),ROOT));
+     if(!r.ok)throw new Error('Cannot load shader file '+path+' (HTTP '+r.status+')');
+     return r;
+   };
+   fx=await SlangFx.create({
+     canvas:preview,toolchain,
+     readFile:async path=>(await get(path)).text(),
+     readImage:async path=>createImageBitmap(await (await get(path)).blob()),
+   });
+   fx.device.lost.then(info=>{deviceLost=info.message||info.reason||'unknown reason';}).catch(()=>{});
+   const max=fx.device.limits.maxTextureDimension2D;
+   if(max<size)throw new Error('This GPU supports at most '+max+'px textures; '+size+'px requested');
+   setStatus('Compiling 30 official STD shader passes at '+size+' × '+size+'…');
+   await fx.setSourceSize(size,size);
+   await fx.addLayer(PRESET);
+   if(fx.layers[0]?.error||!fx.activeLayers.length)
+     throw new Error('Shader failed: '+(fx.layers[0]?.error||'No active layer'));
+   await configureOriginalReflection();
+   checkAborted();
+   video.pause();
+   await seekTo(Math.min(0.5/30,Math.max(0,video.duration-0.000001)));
+   drawCurrentFrame();
+   fx.render(sourceCanvas,0,true);
+   await fx.device.queue.onSubmittedWorkDone();
+   checkAborted();
+   const {pixels,width,height}=await fx.readPixels();
+   if(!pixels.some((v,i)=>i%4!==3&&v!==0))throw new Error('Shader returned a black/empty image');
+   preparedSize=size;preparedStyle=reflectionSelect.value;
+   const sampleScale=(size*size*4/1048576).toFixed(1);
+   setStatus('Ready: '+size+' × '+size+', 30 FPS. Each GPU readback uses '+sampleScale+' MiB.\nVIDEO ONLY: audio will not be included.');
+ }catch(error){
+   setStatus('Preparation failed: '+(error.message||String(error)));
+   await clearEngine();
+ }finally {
+   try{await seekTo(Math.min(oldTime,video.duration-0.000001));}catch{}
+   busy=false;updateButtons();
+ }
+}
+async function chooseEncoding(size) {
+ const bitrate=getExportBitrate(size);
+ const candidates=['avc1.640033','avc1.4D4033','avc1.420033'];
+ for(const codec of candidates){
+   const config={codec,width:size,height:size,bitrate,framerate:30,latencyMode:'quality',avc:{format:'avc'}};
+   try{if((await VideoEncoder.isConfigSupported(config)).supported)return config;}catch{}
+ }
+ throw new Error('H.264 encoding at '+size+' × '+size+' is not supported on this device');
+}
+async function exportMP4() {
+ if(busy||!fx||!Number.isFinite(video.duration))return;
+ busy=true;cancelRequested=false;updateButtons();
+ progress.value=0;
+ let encoder=null,writer=null,opfs=null,handle=null,filename=null,writeQueue=Promise.resolve();
+ let failure=null,encodedCount=0,completed=0;
+ const previousTime=video.currentTime;
+ try {
+   if(!globalThis.VideoEncoder||!globalThis.VideoFrame)
+     throw new Error('Browser does not support the WebCodecs video encoder');
+   if(!navigator.storage?.getDirectory)
+     throw new Error('Browser does not support disk-backed OPFS exports');
+   if(preparedSize!==Number(sizeSelect.value)||preparedStyle!==reflectionSelect.value)
+     throw new Error('Shader settings changed; prepare the shader again');
+   const plan=makeFramePlan(video.duration,Number(secondsInput.value),30);
+   const size=preparedSize;
+   progress.max=plan.count;
+   setStatus('Checking H.264 encoder and disk-backed output…');
+   const config=await chooseEncoding(size);
+   const {Muxer,StreamTarget}=await import('https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/+esm');
+   opfs=await navigator.storage.getDirectory();
+   filename='mega-bezel-'+Date.now()+'.mp4';
+   handle=await opfs.getFileHandle(filename,{create:true});
+   if(!handle.createWritable)throw new Error('Disk-backed writer is unavailable');
+   writer=await handle.createWritable();
+   activeWriter=writer;
+   const target=new StreamTarget({chunked:true,chunkSize:1024*1024,onData(data,position){
+      const bytes=data.slice();
+      writeQueue=writeQueue.then(()=>writer.write({type:'write',position,data:bytes})).catch(e=>{failure=e;});
+   }});
+   const muxer=new Muxer({target,video:{codec:'avc',width:size,height:size,frameRate:30},fastStart:false});
+   encoder=new VideoEncoder({
+     output(chunk,meta){try{muxer.addVideoChunk(chunk,meta);encodedCount++;}catch(e){failure=e;}},
+     error(error){failure=error;},
+   });
+   encoder.configure(config);
+   video.pause();
+   setStatus('Resetting Mega Bezel frame history…');
+   // A fresh shader runtime avoids prior preview/feedback frames leaking into export.
+   await fx.rebuild();
+   if(fx.layers[0]?.error)throw new Error('Shader rebuild failed: '+fx.layers[0].error);
+   await configureOriginalReflection();
+   for(let i=0;i<plan.count;i++){
+     checkAborted();
+     if(failure)throw failure;
+     const time=plan.sampleSec(i);
+     setStatus('Seeking and rendering frame '+(i+1)+' / '+plan.count);
+     await seekTo(time);
+     checkAborted();
+     drawCurrentFrame();
+     fx.render(sourceCanvas,i/30,true);
+     const {pixels}=await fx.readPixels();
+     checkAborted();
+     const frame=new VideoFrame(pixels,{
+       format:'RGBA',codedWidth:size,codedHeight:size,
+       timestamp:plan.timestampUs(i),duration:plan.durationUs(i),
+     });
+     try{encoder.encode(frame,{keyFrame:i%60===0});}finally{frame.close();}
+     if(encoder.encodeQueueSize>3)await encoder.flush();
+     await writeQueue;
+     if(failure)throw failure;
+     completed=i+1;
+     progress.value=completed;
+     if(i%3===0)await delay();
+   }
+   setStatus('Finishing MP4: '+completed+' / '+plan.count+' frames…');
+   await encoder.flush();
+   if(failure)throw failure;
+   if(encodedCount!==plan.count)throw new Error('Encoded frame count mismatch '+encodedCount+' / '+plan.count);
+   muxer.finalize();
+   await writeQueue;
+   if(failure)throw failure;
+   await writer.close();
+   writer=null;activeWriter=null;
+   const file=await handle.getFile();
+   if(file.size<1024)throw new Error('The resulting MP4 is unexpectedly small');
+   const downloadURL=URL.createObjectURL(file);
+   const link=document.createElement('a');
+   link.href=downloadURL;
+   link.download='Mega_Bezel_STD_'+size+'x'+size+'_30fps_VIDEO_ONLY.mp4';
+   document.body.append(link);
+   link.click();link.remove();
+   setTimeout(()=>URL.revokeObjectURL(downloadURL),600000);
+   setStatus('MP4 finished: '+encodedCount+' frames, '+size+' × '+size+', 30 FPS ('+(file.size/1048576).toFixed(1)+' MiB).\nVIDEO ONLY — source audio not included. Use the browser download to Save to Files.');
+ }catch(error){
+   setStatus('Export stopped after '+completed+' frames: '+(error.message||String(error)));
+ }finally{
+   if(encoder&&encoder.state!=='closed')encoder.close();
+   if(writer) {
+     await writeQueue.catch(()=>{});
+     await writer.abort().catch(()=>{});
+     if(opfs&&filename)await opfs.removeEntry(filename).catch(()=>{});
+   }
+   activeWriter=null;
+   try{if(!cancelRequested)await seekTo(Math.min(previousTime,video.duration-0.000001));}catch{}
+   busy=false;cancelRequested=false;updateButtons();
+ }
+}
+fileInput.addEventListener('change',async()=>{
+ if(busy)return;
+ const file=fileInput.files?.[0];
+ if(!file)return;
+ await clearEngine();
+ if(inputURL)URL.revokeObjectURL(inputURL);
+ inputURL=URL.createObjectURL(file);
+ video.pause();
+ video.src=inputURL;
+ setStatus('Reading source video information…');
+ try {
+   await new Promise((resolve,reject)=>{
+     video.onloadedmetadata=resolve;
+     video.onerror=()=>reject(new Error('Could not decode/open the supplied video'));
+   });
+   if(!Number.isFinite(video.duration)||video.duration<=0)throw new Error('This video has no finite timeline');
+   setStatus(file.name+': '+video.videoWidth+' × '+video.videoHeight+', '+video.duration.toFixed(2)+' seconds. Ready to prepare CRT.');
+ }catch(error){setStatus(error.message||String(error));}
+ updateButtons();
+});
+sizeSelect.addEventListener('change',updateButtons);
+reflectionSelect.addEventListener('change',updateButtons);
+prepareButton.addEventListener('click',prepare);
+startButton.addEventListener('click',exportMP4);
+cancelButton.addEventListener('click',()=>{cancelRequested=true;setStatus('Cancelling after current GPU/encoding operation…');});
+updateButtons();
