@@ -6,6 +6,10 @@ on:
 jobs:
   preset-tests:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [MBZ__5__POTATO, MBZ__3__STD]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,9 +23,9 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: |
           python3 -m http.server 8765 > /tmp/mega-bezel-server.log 2>&1 &
-          node web/tests/mega-bezel-browser.mjs
+          PRESET=${{ matrix.preset }} node web/tests/mega-bezel-browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mega-bezel-smoke
+          name: mega-bezel-${{ matrix.preset }}
           path: mega-bezel-smoke.png
