@@ -2,7 +2,8 @@
  * This is deliberately isolated from app-v5.js / offline-v5.html.
  * The first prototype is VIDEO ONLY. Audio preservation is not implemented.
  */
-import {SlangFx,loadToolchain} from '../src/index.js';
+import {SlangFx} from '../src/index.js';
+import {loadPrecompiledMegaBezel} from './mega-bezel-precompiled-loader.js';
 import {makeFramePlan,containRect,getExportBitrate} from './mega-bezel-export-core.js';
 import {copyOriginalAacIntoRenderedMp4} from './mega-bezel-audio-passthrough.js';
 
@@ -27,7 +28,7 @@ saveButton.addEventListener('click',saveCompletedMP4);
 const ROOT=new URL('../../',location.href);
 const PRESET='shaders/upstream/bezel/Mega_Bezel/Presets/MBZ__3__STD.slangp';
 let inputURL=null,fx=null,sourceCanvas=null,sourceContext=null,preparedSize=0,preparedStyle='';
-let toolchainPromise=null,busy=false,cancelRequested=false,activeWriter=null,deviceLost=null;
+let precompiledPromise=null,busy=false,cancelRequested=false,activeWriter=null,deviceLost=null;
 const setStatus=message=>{status.textContent=message;console.info('[Mega Bezel export]',message);};
 const delay=()=>new Promise(resolve=>setTimeout(resolve,0));
 function updateButtons() {
@@ -87,8 +88,8 @@ async function prepare() {
    if(!navigator.gpu)throw new Error('This browser does not expose WebGPU. Try an iOS/browser version that supports it.');
    const size=Number(sizeSelect.value);
    if(![512,1024,2048].includes(size))throw new Error('Unsupported output size');
-   setStatus('Loading original Mega Bezel shader toolchain…');
-   const toolchain=await (toolchainPromise??=loadToolchain());
+   setStatus('Loading pinned, precompiled original Mega Bezel shaders (no Safari shader translation)…');
+   const shaders=await (precompiledPromise??=loadPrecompiledMegaBezel());
    checkAborted();
    await clearEngine();
    sourceCanvas=document.createElement('canvas');
@@ -103,14 +104,14 @@ async function prepare() {
    // Offline rendering does not need a WebGPU canvas/swapchain. The headless
    // path is the one already verified by the 256/512/1024 GPU tests.
    fx=await SlangFx.create({
-     toolchain,
+     precompiledModuleLoader:shaders.resolveModule,
      readFile:async path=>(await get(path)).text(),
      readImage:async path=>createImageBitmap(await (await get(path)).blob()),
    });
    fx.device.lost.then(info=>{deviceLost=info.message||info.reason||'unknown reason';console.error('[Mega Bezel lost GPU device]',deviceLost);}).catch(error=>console.error('[Mega Bezel lost GPU promise]',error));
    const max=fx.device.limits.maxTextureDimension2D;
    if(max<size)throw new Error('This GPU supports at most '+max+'px textures; '+size+'px requested');
-   setStatus('Compiling 30 official STD shader passes at '+size+' × '+size+'…');
+   setStatus('Loading original WGSL passes and creating GPU pipelines at '+size+' × '+size+'…');
    await fx.setSourceSize(size,size);
    await fx.addLayer(PRESET);
    if(fx.layers[0]?.error||!fx.activeLayers.length)
