@@ -11,6 +11,48 @@ import { flattenIncludes, preprocessSlang } from './preprocess.js';
 import { reflectSpirv } from './spv-reflect.js';
 import { dirnameOf } from './slangp.js';
 
+/** Tint's SPIR-V translator occasionally emits a 300+-deep parenthesized,
+ * left-associative sum from Mega Bezel's cache-info-all-params shader.
+ * Chromium's WGSL parser rejects it at its recursion limit. For an exact
+ * chain (0.0f + a + b + ...), emit sequential additions in the same order.
+ * Do not modify other expressions: in particular, no algebraic reordering.
+ */
+export function flattenDeepWgslSums(wgsl) {
+  const peel = expr => {
+    if (expr[0] !== '(' || expr[expr.length - 1] !== ')') return null;
+    let depth = 0;
+    for (let i = 0; i < expr.length; i++) {
+      if (expr[i] === '(') depth++;
+      else if (expr[i] === ')' && --depth === 0 && i !== expr.length - 1) return null;
+    }
+    return depth === 0 ? expr.slice(1, -1).trim() : null;
+  };
+  const topPlus = expr => {
+    let depth = 0;
+    for (let i = 0; i < expr.length; i++) {
+      if (expr[i] === '(') depth++;
+      else if (expr[i] === ')') depth--;
+      else if (expr[i] === '+' && depth === 0 && expr[i - 1] === ' ' && expr[i + 1] === ' ') return i;
+    }
+    return -1;
+  };
+  return wgsl.replace(/^([ \t]*)out_sum\s*=\s*(\({80,}[^\n;]*);/gm, (original, indent, expression) => {
+    const terms = [];
+    let rest = expression.trim();
+    while (terms.length < 10000) {
+      const inner = peel(rest);
+      if (inner === null) break;
+      const plus = topPlus(inner);
+      if (plus < 0) break;
+      terms.push(inner.slice(plus + 1).trim());
+      rest = inner.slice(0, plus).trim();
+    }
+    if (rest !== '0.0f' || terms.length < 80 || terms.some(t => !t)) return original;
+    return indent + 'out_sum = 0.0f;\n' +
+      terms.reverse().map(t => indent + 'out_sum = out_sum + ' + t + ';').join('\n');
+  });
+}
+
 /**
  * Compile one .slang source into WGSL + reflection metadata.
  *
@@ -70,8 +112,8 @@ export async function compileSlang(source, { path = '<inline>', readFile, glslan
 
   let vertWgsl, fragWgsl;
   try {
-    vertWgsl = twgsl.convertSpirV2WGSL(vertSpv);
-    fragWgsl = twgsl.convertSpirV2WGSL(fragSpv);
+    vertWgsl = flattenDeepWgslSums(twgsl.convertSpirV2WGSL(vertSpv));
+    fragWgsl = flattenDeepWgslSums(twgsl.convertSpirV2WGSL(fragSpv));
   } catch (e) {
     throw new Error(`${path}: SPIR-V → WGSL failed: ${e.message || e}`);
   }
