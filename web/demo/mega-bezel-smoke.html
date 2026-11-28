@@ -1,5 +1,6 @@
 <!doctype html><meta charset="utf-8"><title>Mega Bezel smoke test</title><pre id="log"></pre><script type="module">
 import {SlangFx,loadToolchain} from '../src/index.js';
+import {verifyDynamicReflection} from './mega-bezel-dynamic-test.js';
 const log=document.querySelector('#log');
 const say=s=>{log.textContent+=s+'\n';console.log(s)};
 const root=new URL('../../',location.href);
@@ -99,6 +100,15 @@ for(let y=Math.floor(height/4);y<Math.floor(height*3/4);y+=4)
 const meanChroma=chromaSum/n;
 console.info('FINAL_CENTER_CHROMA',name,meanChroma.toFixed(3));
 if(meanChroma<12)throw Error('Output has no visible coloured test pattern; mean center chroma '+meanChroma.toFixed(3));
+if(name==='MBZ__3__STD'){
+  window.dynamicResult=await verifyDynamicReflection(fx,src,c);
+  const second=await fx.readPixels();
+  const variantCanvas=document.createElement('canvas');
+  variantCanvas.width=second.width;variantCanvas.height=second.height;
+  variantCanvas.getContext('2d').putImageData(new ImageData(second.pixels,second.width,second.height),0,0);
+  document.body.append(variantCanvas);
+}
+
 
 window.results.push({name,ok:true});say(name+' rendered');
 }catch(e){window.results.push({name,ok:false,error:String(e.stack||e)});say(name+' '+e.stack)}finally{fx?.destroy()}
