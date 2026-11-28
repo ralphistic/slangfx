@@ -1399,7 +1399,7 @@ $('btn-export-webm').addEventListener('click', () => {
 let offlineBusy = false;
 const offlineButton = document.createElement('button');
 offlineButton.className = 'btn';
-offlineButton.textContent = 'Offline MP4 (30 FPS)';
+offlineButton.textContent = 'Offline MP4 (30 FPS) · v3';
 $('btn-export-webm').after(offlineButton);
 function seekOffline(t) {
   if (Math.abs(video.currentTime - t) < 0.000001 && video.readyState >= 2 && !video.seeking) return Promise.resolve();
@@ -1509,7 +1509,11 @@ offlineButton.onclick = async () => {
     a.href = url; a.download = 'slangfx-offline-30fps.mp4'; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     setStatus('Saved ' + encoded + ' frames at 30 FPS, ' + w + '×' + h);
-  } catch (e) { setStatus('Offline export failed: ' + e.message); }
+  } catch (e) {
+    const message = 'Offline export failed after ' + completed + '/' + count + ' frames during ' + phase + ': ' + (e.message || String(e));
+    setStatus(message);
+    alert(message);
+  }
   finally {
     if (encoder && encoder.state !== 'closed') encoder.close();
     try { await seekOffline(oldTime); } catch {}
