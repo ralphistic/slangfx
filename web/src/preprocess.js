@@ -138,6 +138,50 @@ function expandAutoParams(src) {
   return text;
 }
 
+/** Comment protection is essential here: the imported CRT Royale helpers
+ * contain dozens of commented-out sampler2D function signatures. Treating
+ * them as live code registers a file-wide "tex" sampler alias and corrupts
+ * unrelated local vec2 tex coordinates in Mega Bezel.
+ * Preserve quoted strings (notably pragma descriptions) while scanning.
+ */
+export function protectGlslComments(source) {
+  const originals = [];
+  let result = '';
+  for (let i = 0; i < source.length;) {
+    const ch = source[i], next = source[i + 1];
+    if (ch === '"' || ch === "'") {
+      const quote = ch, from = i++;
+      while (i < source.length) {
+        if (source[i] === '\\') { i += 2; continue; }
+        if (source[i++] === quote) break;
+      }
+      result += source.slice(from, i);
+      continue;
+    }
+    if (ch === '/' && (next === '/' || next === '*')) {
+      const from = i;
+      if (next === '/') {
+        i += 2;
+        while (i < source.length && source[i] !== '\n' && source[i] !== '\r') i++;
+      } else {
+        const end = source.indexOf('*/', i + 2);
+        i = end < 0 ? source.length : end + 2;
+      }
+      const id = originals.length;
+      originals.push(source.slice(from, i));
+      result += '/*SLANGFX_MASKED_COMMENT_' + id + '_END*/';
+      continue;
+    }
+    result += ch;
+    i++;
+  }
+  return {
+    text: result,
+    restore: modified => modified.replace(/\/\*SLANGFX_MASKED_COMMENT_(\d+)_END\*\//g,
+      (_, id) => originals[Number(id)]),
+  };
+}
+
 /**
  * A function's combined-sampler parameter has function scope, not file scope.
  * The later pair-rewriter historically gathered every parameter name into a
@@ -212,7 +256,8 @@ export function isolateConflictingSamplerParameters(source) {
  *
  * Returns the rewritten text plus the discovered sampler table. */
 function rewriteForWebGPU(src) {
-  let text = expandAutoParams(isolateConflictingSamplerParameters(src));
+  const comments = protectGlslComments(expandAutoParams(src));
+  let text = isolateConflictingSamplerParameters(comments.text);
   text = text.replace(RESERVED_RE, '$1_sfx');
   text = text.replace(
     /layout\s*\(\s*push_constant\s*\)\s*uniform/g,
@@ -298,7 +343,7 @@ function rewriteForWebGPU(src) {
       .replace(bare, (all, name) => `${roots.get(name)}_tex, ${roots.get(name)}_smp`);
   }
 
-  return { text, samplers };
+  return { text: comments.restore(text), samplers };
 }
 
 /** Remove only fragment-stage varyings that are never referenced. A fragment
