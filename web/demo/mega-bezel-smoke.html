@@ -5,11 +5,16 @@ const say=s=>{log.textContent+=s+'\n';console.log(s)};
 const root=new URL('../../',location.href);
 const get=async p=>{const r=await fetch(new URL(p,root));if(!r.ok)throw Error(p+': '+r.status);return r};
 window.results=[];
+// Test logging only. No changes to the production renderer unless this opt-in flag is set.
+globalThis.__slangfxMegaDebug = true;
+const presetNames=['MBZ__5__POTATO','MBZ__3__STD'];
+const requestedPreset=new URLSearchParams(location.search).get('preset');
+if(requestedPreset && !presetNames.includes(requestedPreset)) throw Error('Unknown preset: '+requestedPreset);
 try{
 const toolchain=await loadToolchain();
 const src=document.createElement('canvas');src.width=src.height=256;
 const c=src.getContext('2d');c.fillStyle='#202020';c.fillRect(0,0,256,256);c.fillStyle='#ff8040';c.fillRect(32,32,192,192);c.fillStyle='#40aaff';c.fillRect(64,64,128,128);
-for(const name of ['MBZ__5__POTATO','MBZ__3__STD']){
+for(const name of (requestedPreset ? [requestedPreset] : presetNames)){
 let fx;
 try{
 fx=await SlangFx.create({toolchain,readFile:async p=>(await get(p)).text(),readImage:async p=>createImageBitmap(await (await get(p)).blob())});
