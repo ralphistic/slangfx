@@ -33,8 +33,13 @@ progress{width:100%;height:18px}#status{white-space:pre-wrap;overflow-wrap:anywh
 <option value="visible">Visible coloured reflections · 65% aperture</option>
 <option value="default">Original STD defaults · subtle reflections</option>
 </select>
-<p class="warning">Prototype limitation: output MP4 contains video only, without the source audio. Do not use for a final music video yet.</p>
-<div class="controls"><button id="prepare" disabled>Prepare CRT shader</button><button id="start" disabled>Export MP4</button><button id="cancel" class="secondary" disabled>Cancel</button></div>
+<label for="audio-mode">Soundtrack</label>
+<select id="audio-mode">
+<option value="preserve">Preserve original AAC audio without recompression (recommended)</option>
+<option value="video-only">Video only (test/debug)</option>
+</select>
+<p class="warning">AAC passthrough requires the original video to contain a compatible AAC track. For unsupported audio formats the export will stop rather than silently drop or re-encode your music.</p>
+<div class="controls"><button id="prepare" disabled>Prepare CRT shader</button><button id="start" disabled>Export MP4</button><button id="cancel" class="secondary" disabled>Cancel</button><button id="save-file" class="secondary" disabled>Save finished MP4</button></div>
 </div>
 <div class="panel">
 <label>Preview of processed source</label>
