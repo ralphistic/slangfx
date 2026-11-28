@@ -101,7 +101,7 @@ export async function compileSlang(source, { path = '<inline>', readFile, glslan
  * Preserve original binding numbers, which shader code already uses. */
 export function filterActiveSamplers(samplers, vertexWGSL, fragmentWGSL) {
   const compiled = vertexWGSL + '\n' + fragmentWGSL;
-  return samplers.filter(s => new RegExp('\\bvar\\s+' + s.name + '_tex\\s*:').test(compiled));
+  return samplers.filter(s => new RegExp('\\bvar\\s+' + s.name + '_tex(?:_\\d+)?\\s*:').test(compiled));
 }
 
 /** Convenience: which WGSL declarations actually made it into each stage.
