@@ -48,4 +48,18 @@ assert.equal(active[0].smpBinding,0);
 // A resource actually used by the vertex stage must also survive filtering.
 assert.equal(filterActiveSamplers(p.samplers,onlyOver,'').length,1);
 assert.equal(filterActiveSamplers(p.samplers,'','').length,0);
+// Tint can suffix WGSL names when a private variable uses the original name.
+assert.equal(filterActiveSamplers([{name:'Source',texBinding:1,smpBinding:0}], '', '@group(0) @binding(1) var Source_tex_1 : texture_2d<f32>;').length,1);
+const qualified = preprocessSlang(`#version 450
+#pragma stage vertex
+void main(){ gl_Position=vec4(0.); }
+#pragma stage fragment
+layout(set=0,binding=1) uniform sampler2D Source;
+layout(location=0) out vec4 FragColor;
+vec4 getColor(const sampler2D tex, vec2 uv) { return texture(tex,uv); }
+void main(){ FragColor=getColor(Source, vec2(.5)); }
+`);
+assert.match(qualified.fragmentGlsl, /vec4 getColor\(texture2D tex_tex, sampler tex_smp, vec2 uv\)/);
+assert.match(qualified.fragmentGlsl, /getColor\(Source_tex, Source_smp, vec2\(\.5\)\)/);
+
 console.log('Mega Bezel compiler compatibility tests passed');
