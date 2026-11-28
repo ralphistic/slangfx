@@ -56,6 +56,9 @@ jobs:
           sudo cp -r web/demo web/src web/vendor _site/web/
           sudo cp -r shaders _site/shaders
 
+      - name: Stage separate pinned Mega Bezel experimental preview
+        run: bash web/tools/stage-mega-bezel-preview.sh
+
       - uses: actions/upload-pages-artifact@v3
 
   deploy:
