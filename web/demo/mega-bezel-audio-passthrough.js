@@ -6,6 +6,19 @@
  * Uses the modern Mediabunny demux/mux API. No audio decoding is needed, so
  * large input files are read via BlobSource ranges rather than fully decoded.
  */
+export async function validateOriginalAudio(original, mediabunny=null) {
+  const api=mediabunny??await import('https://cdn.jsdelivr.net/npm/mediabunny@1.64.0/+esm');
+  const input=new api.Input({source:new api.BlobSource(original),formats:api.ALL_FORMATS});
+  try {
+    const track=await input.getPrimaryAudioTrack();
+    if(!track)throw new Error('Original video has no audio track to preserve');
+    const codec=await track.getCodec();
+    if(codec!=='aac')throw new Error('Unsupported lossless passthrough codec: '+(codec||'unknown')+'. No frames rendered.');
+    if(!await track.getDecoderConfig())throw new Error('Missing original audio codec configuration');
+    return codec;
+  } finally {input.dispose?.();}
+}
+
 export async function copyOriginalAacIntoRenderedMp4({
   original, rendered, writer, duration, onProgress=()=>{}, shouldCancel=()=>false,
   mediabunny=null,
