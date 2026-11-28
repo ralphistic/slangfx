@@ -349,6 +349,8 @@ class PresetRuntime {
     for (let i = 0; i < nPasses; i++) {
       const ps = this.passes[i];
       const mod = ps.mod;
+      const debugStart = globalThis.__slangfxMegaDebug ? performance.now() : 0;
+      if (debugStart) console.info('[Mega Bezel pipeline]', i + 1, '/', nPasses, mod.path);
 
       const vertModule = device.createShaderModule({ label: `${mod.path} vs`, code: mod.vertWgsl });
       const fragModule = device.createShaderModule({ label: `${mod.path} fs`, code: mod.fragWgsl });
@@ -397,6 +399,8 @@ class PresetRuntime {
         console.error('Pipeline interface failure', mod.path, 'pass', i, '\nVERTEX:\n', mod.vertWgsl, '\nFRAGMENT:\n', mod.fragWgsl);
         throw new Error(mod.path + ' pass ' + i + ': ' + e.message);
       }
+
+      if (debugStart) console.info('[Mega Bezel pipeline ready]', i + 1, '/', nPasses, Math.round(performance.now() - debugStart), 'ms');
 
       if (mod.ubo) {
         ps.uboBuf = device.createBuffer({ size: mod.ubo.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -741,7 +745,12 @@ export class SlangFx {
       const buildOnce = async (compileOpts) => {
         const preset = await loadPreset(layer.path, this.readFile.bind(this));
         const modules = [];
-        for (const pass of preset.passes) modules.push(await this.compileModule(pass.path, compileOpts));
+        for (const [i, pass] of preset.passes.entries()) {
+          const start = globalThis.__slangfxMegaDebug ? performance.now() : 0;
+          if (start) console.info('[Mega Bezel compile]', i + 1, '/', preset.passes.length, compileOpts.textureLodWorkaround ? 'explicit LOD' : 'original', pass.path);
+          modules.push(await this.compileModule(pass.path, compileOpts));
+          if (start) console.info('[Mega Bezel compiled]', i + 1, '/', preset.passes.length, Math.round(performance.now() - start), 'ms');
+        }
         const rt = new PresetRuntime(this, preset, modules, layerInput, this.inputW, this.inputH);
         rt.maskView = layer.maskView ?? null;   // `Mask` sampler for custom shaders
         rt.textureOverrides = layer.textureOverrides ?? null;
