@@ -187,6 +187,7 @@ async function boot() {
 /* ---- render loop --------------------------------------------------- */
 
 function tick() {
+  if (offlineBusy) { requestAnimationFrame(tick); return; }
   if (fx && mediaKind === 'video' && video.readyState >= 2) {
     fx.render(video, video.currentTime);
     if (!scrubbing && Number.isFinite(video.duration)) {
@@ -1390,5 +1391,94 @@ $('btn-export-webm').addEventListener('click', () => {
   btn.classList.add('recording');
   setStatus('recording…');
 });
+
+
+/* Offline CFR export: sample a paused source at each 30 fps frame midpoint.
+ * GPU readback and encoder backpressure prevent real-time frame drops.
+ * Intended for 30 fps CFR input; not a source-packet demuxer. */
+let offlineBusy = false;
+const offlineButton = document.createElement('button');
+offlineButton.className = 'btn';
+offlineButton.textContent = 'Offline MP4 (30 FPS)';
+$('btn-export-webm').after(offlineButton);
+function seekOffline(t) {
+  if (Math.abs(video.currentTime - t) < 0.000001 && video.readyState >= 2 && !video.seeking) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const cleanup = () => { clearTimeout(timer); video.removeEventListener('seeked', done); video.removeEventListener('error', fail); };
+    const done = () => { cleanup(); resolve(); };
+    const fail = () => { cleanup(); reject(new Error('Video seek failed')); };
+    const timer = setTimeout(fail, 15000);
+    video.addEventListener('seeked', done);
+    video.addEventListener('error', fail);
+    video.currentTime = t;
+  });
+}
+offlineButton.onclick = async () => {
+  if (offlineBusy || recorder || !fx || mediaKind !== 'video' || !Number.isFinite(video.duration)) return;
+  if (!globalThis.VideoEncoder || !globalThis.VideoFrame) { setStatus('Offline export requires WebCodecs VideoEncoder'); return; }
+  const answer = prompt('Seconds to export from start (0 = entire video). Start with 3.', '3');
+  if (answer === null || !Number.isFinite(Number(answer)) || Number(answer) < 0) return;
+  const fps = 30, duration = Number(answer) || video.duration;
+  const count = Math.round(Math.min(duration, video.duration) * fps);
+  if (!count) return;
+  const w = fx.inputW, h = fx.inputH;
+  const oldTime = video.currentTime;
+  let encoder, failure, encoded = 0;
+  const controls = [document.querySelector('header'), document.querySelector('main')];
+  const cancel = document.createElement('button');
+  cancel.textContent = 'Cancel offline export';
+  cancel.style.cssText = 'position:fixed;bottom:12px;left:12px;z-index:9999;padding:12px';
+  let cancelled = false;
+  cancel.onclick = () => { cancelled = true; };
+  document.body.append(cancel);
+  offlineBusy = true;
+  video.pause();
+  playBtn.textContent = 'Play';
+  controls.forEach(el => el.inert = true);
+  try {
+    setStatus('Preparing offline encoder…');
+    const { Muxer, ArrayBufferTarget } = await import('https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/+esm');
+    const config = { codec: 'avc1.640033', width: w, height: h, bitrate: 50000000, framerate: fps, latencyMode: 'quality', avc: { format: 'avc' } };
+    const supported = await VideoEncoder.isConfigSupported(config);
+    if (!supported.supported) throw new Error('This device does not support the requested H.264 encoder configuration');
+    const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: w, height: h, frameRate: fps }, fastStart: 'in-memory' });
+    encoder = new VideoEncoder({
+      output(chunk, meta) { try { muxer.addVideoChunk(chunk, meta); encoded++; } catch (e) { failure = e; } },
+      error(e) { failure = e; }
+    });
+    encoder.configure(config);
+    await fx.rebuild();
+    if (fx.getLayerInfo().some(l => l.enabled && l.error)) throw new Error('A shader failed to rebuild');
+    for (let i = 0; i < count; i++) {
+      if (cancelled) throw new Error('Cancelled');
+      if (failure) throw failure;
+      await seekOffline(Math.min((i + 0.5) / fps, video.duration - 0.000001));
+      fx.render(video, i / fps, true);
+      const { pixels } = await fx.readPixels();
+      const timestamp = Math.round(i * 1000000 / fps);
+      const frame = new VideoFrame(pixels, { format: 'RGBA', codedWidth: w, codedHeight: h, timestamp, duration: Math.round((i+1)*1000000/fps)-timestamp });
+      try { encoder.encode(frame, { keyFrame: i % 60 === 0 }); } finally { frame.close(); }
+      if (encoder.encodeQueueSize > 3) await encoder.flush();
+      setStatus('Offline export: ' + (i+1) + ' / ' + count);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    await encoder.flush();
+    if (failure) throw failure;
+    if (encoded !== count) throw new Error('Encoder frame count mismatch: ' + encoded + '/' + count);
+    muxer.finalize();
+    const url = URL.createObjectURL(new Blob([muxer.target.buffer], {type:'video/mp4'}));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'slangfx-offline-30fps.mp4'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    setStatus('Saved ' + encoded + ' frames at 30 FPS, ' + w + '×' + h);
+  } catch (e) { setStatus('Offline export failed: ' + e.message); }
+  finally {
+    if (encoder && encoder.state !== 'closed') encoder.close();
+    try { await seekOffline(oldTime); } catch {}
+    controls.forEach(el => el.inert = false);
+    cancel.remove();
+    offlineBusy = false;
+  }
+};
 
 boot();
