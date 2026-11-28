@@ -28,6 +28,7 @@ jobs:
           node --check _site/mega-bezel-preview/web/demo/mega-bezel-audio-passthrough.js
           node --check _site/mega-bezel-preview/web/src/engine.js
           python3 -m http.server --directory _site 8765 >/tmp/mb-pages-server.log 2>&1 &
+          for i in $(seq 1 40); do curl -fsS http://localhost:8765/mega-bezel-preview/index.html >/dev/null && break || sleep 0.25; done
           curl -fsS http://localhost:8765/mega-bezel-preview/index.html >/dev/null
           curl -fsS http://localhost:8765/mega-bezel-preview/web/demo/offline-mega-bezel.html >/dev/null
           curl -fsS http://localhost:8765/mega-bezel-preview/web/src/engine.js >/dev/null
