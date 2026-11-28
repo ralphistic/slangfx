@@ -1,7 +1,7 @@
 name: Mega Bezel end-to-end original-AAC video export
 on:
   push:
-    branches: [mega-bezel-v6-integrated-audio]
+    branches: [mega-bezel-v6-precompiled]
   workflow_dispatch:
 concurrency:
   group: mb-v6-av-${{ github.ref }}
@@ -9,7 +9,7 @@ concurrency:
 jobs:
   validated-video-and-sound:
     runs-on: ubuntu-latest
-    timeout-minutes: 26
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,6 +26,11 @@ jobs:
       - run: bash web/tools/import-mega-bezel.sh
       - run: npm install --no-save playwright
       - run: npx playwright install --with-deps chromium
+      - name: Precompile original shader bundle
+        run: |
+          python3 -m http.server 8765 >/tmp/mb-compile-server.log 2>&1 &
+          for i in $(seq 1 40); do curl -fsS http://localhost:8765/web/demo/mega-bezel-precompile.html >/dev/null && break || sleep 0.25; done
+          node web/tests/mega-bezel-precompile.mjs
       - name: Generate synthetic video with a real AAC soundtrack
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
@@ -33,7 +38,7 @@ jobs:
           ffprobe -v error -show_entries stream=codec_name,sample_rate,channels -of json /tmp/mega-bezel-aac-source.mp4
       - name: Render, encode and mux six CRT frames plus original audio
         run: |
-          python3 -m http.server 8765 >/tmp/mb-av-server.log 2>&1 &
+          if ! curl -fsS http://localhost:8765/web/demo/offline-mega-bezel.html >/dev/null; then python3 -m http.server 8765 >/tmp/mb-av-server.log 2>&1 & sleep 1; fi
           node web/tests/mega-bezel-offline-export-browser.mjs
       - name: Validate genuine 30fps H264 and exact original AAC packets
         run: |
@@ -71,3 +76,7 @@ jobs:
         with:
           name: mega-bezel-original-aac-six-frame-mp4
           path: mega-bezel-test-6frames.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mega-bezel-precompiled-wgsl
+          path: web/generated/mega-bezel-std.json
