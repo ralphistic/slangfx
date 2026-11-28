@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><title>Mega Bezel smoke test</title><pre id="log"></pre><script type="module">
+import {SlangFx,loadToolchain} from '../src/index.js';
+const log=document.querySelector('#log');
+const say=s=>{log.textContent+=s+'\n';console.log(s)};
+const root=new URL('../../',location.href);
+const get=async p=>{const r=await fetch(new URL(p,root));if(!r.ok)throw Error(p+': '+r.status);return r};
+window.results=[];
+try{
+const toolchain=await loadToolchain();
+const src=document.createElement('canvas');src.width=src.height=256;
+const c=src.getContext('2d');c.fillStyle='#202020';c.fillRect(0,0,256,256);c.fillStyle='#ff8040';c.fillRect(32,32,192,192);c.fillStyle='#40aaff';c.fillRect(64,64,128,128);
+for(const name of ['MBZ__5__POTATO','MBZ__3__STD']){
+let fx;
+try{
+fx=await SlangFx.create({toolchain,readFile:async p=>(await get(p)).text(),readImage:async p=>createImageBitmap(await (await get(p)).blob())});
+fx.device.pushErrorScope('validation');
+await fx.setSourceSize(256,256);
+await fx.addLayer('shaders/upstream/bezel/Mega_Bezel/Presets/'+name+'.slangp');
+if(fx.layers[0].error)throw Error(fx.layers[0].error);
+if(!fx.activeLayers.length)throw Error('No active shader');
+fx.render(src,0,true);
+const {pixels,width,height}=await fx.readPixels();
+const err=await fx.device.popErrorScope();if(err)throw Error(err.message);
+const out=document.createElement('canvas');out.width=width;out.height=height;out.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0);document.body.append(out);
+if(!pixels.some((v,i)=>i%4!==3&&v!==0))throw Error('Black output');
+window.results.push({name,ok:true});say(name+' rendered');
+}catch(e){window.results.push({name,ok:false,error:String(e.stack||e)});say(name+' '+e.stack)}finally{fx?.destroy()}
+}
+}catch(e){window.results.push({ok:false,error:String(e.stack||e)});say(e.stack)}
+window.done=true;
+</script>
