@@ -47,7 +47,14 @@ export async function compileSlang(source, { path = '<inline>', readFile, glslan
     } catch (e) {
       const log = globalThis.__slangfxGlslangLog ?? [];
       const detail = log.filter((l) => /error/i.test(l)).join('\n') || log.join('\n');
-      throw new Error(`${path}: ${stage} compile failed: ${detail || e.message || e}`);
+      const reportedLine = detail.match(/ERROR:\s*\d+:(\d+):/);
+      const lineNum = reportedLine ? Number(reportedLine[1]) : 0;
+      const lines = glsl.split('\n');
+      const context = lineNum > 0 && lineNum <= lines.length
+        ? '\nGLSL context:\n' + lines.slice(Math.max(0, lineNum - 4), Math.min(lines.length, lineNum + 3))
+          .map((line, offset) => (Math.max(0, lineNum - 4) + offset + 1) + ': ' + line).join('\n')
+        : '';
+      throw new Error(`${path}: ${stage} compile failed: ${detail || e.message || e}${context}`);
     }
   };
   const vertSpv = compileStage(pre.vertexGlsl, 'vertex');
