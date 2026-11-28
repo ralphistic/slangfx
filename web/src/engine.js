@@ -375,6 +375,7 @@ class PresetRuntime {
         device.createBindGroupLayout({ entries: g2Entries }),
       ];
 
+      try {
       ps.pipeline = await device.createRenderPipelineAsync({
         label: `slangfx ${mod.path} pass${i}`,
         layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
@@ -392,6 +393,10 @@ class PresetRuntime {
         fragment: { module: fragModule, entryPoint: 'main', targets: [{ format: ps.format }] },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
       });
+      } catch (e) {
+        console.error('Pipeline interface failure', mod.path, 'pass', i, '\nVERTEX:\n', mod.vertWgsl, '\nFRAGMENT:\n', mod.fragWgsl);
+        throw new Error(mod.path + ' pass ' + i + ': ' + e.message);
+      }
 
       if (mod.ubo) {
         ps.uboBuf = device.createBuffer({ size: mod.ubo.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
