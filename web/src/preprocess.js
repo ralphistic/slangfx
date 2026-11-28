@@ -184,21 +184,26 @@ function rewriteForWebGPU(src) {
     }
   );
 
-  // 2. Resolve `#define alias sampler` macros (chains too), drop the lines.
+  // 2. Resolve sampler aliases while PRESERVING conditional branches.
+  // Multiple #ifdef alternatives can define one alias to different textures.
+  // Replacing the alias with a single concrete root would select the wrong
+  // resource before GLSL's preprocessor evaluates the active branch.
+  const aliasPattern = /^([ \\t]*)#define[ \\t]+(\\w+)[ \\t]+(\\w+)[ \\t]*\\r?$/gm;
   let grew = true;
   while (grew) {
     grew = false;
-    text = text.replace(/^[ \t]*#define[ \t]+(\w+)[ \t]+(\w+)[ \t]*\r?$/gm, (all, a, b) => {
-      if (roots.has(b)) {
-        if (!roots.has(a) || roots.get(a) !== roots.get(b)) {
-          roots.set(a, roots.get(b));
-          grew = true;
-        }
-        return '';
+    text.replace(aliasPattern, (all, indent, name, target) => {
+      if (roots.has(target) && !roots.has(name)) {
+        roots.set(name, name); // preserve alias name as pair of macros
+        grew = true;
       }
       return all;
     });
   }
+  text = text.replace(aliasPattern, (all, indent, name, target) => {
+    if (name === target || !roots.has(name) || !roots.has(target)) return all;
+    return `${indent}#define ${name}_tex ${target}_tex\\n${indent}#define ${name}_smp ${target}_smp`;
+  });
 
   // 3. Function parameters of type sampler2D.
   text = text.replace(
@@ -236,6 +241,18 @@ function rewriteForWebGPU(src) {
   }
 
   return { text, samplers };
+}
+
+/** Remove only fragment-stage varyings that are never referenced. A fragment
+ * input without a matching vertex output is invalid in WebGPU even when GLSL
+ * never reads the input (observed in Mega Bezel's GDV Mini potato shader).
+ * Never synthesize a value or remove an actually consumed varying. */
+export function stripUnusedFragmentInputs(source) {
+  return source.replace(/^([ \\t]*layout\\s*\\(\\s*location\\s*=\\s*\\d+\\s*\\)\\s*in\\s+\\w+\\s+(\\w+)\\s*;[ \\t]*)(\\r?\\n|$)/gm,
+    (match, declaration, name, ending) => {
+      const remainder = source.replace(match, '');
+      return new RegExp('\\\\b' + name + '\\\\b').test(remainder) ? match : ending;
+    });
 }
 
 /**
@@ -293,7 +310,7 @@ export function preprocessSlang(flatSrc) {
 
   return {
     vertexGlsl: vert.join('\n'),
-    fragmentGlsl: frag.join('\n'),
+    fragmentGlsl: stripUnusedFragmentInputs(frag.join('\\n')),
     params,
     formatPragma,
     samplers,
