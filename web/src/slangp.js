@@ -202,3 +202,39 @@ export function parsePreset(src, baseDir = null) {
 
   return { baseDir, passes, textures, params };
 }
+
+/** Resolve inherited presets, retaining the declaring file's asset paths. */
+export async function loadPreset(path, readFile) {
+  async function visit(file, stack) {
+    if (stack.includes(file)) throw new Error('Preset reference cycle: ' + [...stack,file].join(' -> '));
+    if (stack.length >= 64) throw new Error('Preset reference depth exceeded');
+    const src = await readFile(file);
+    const pairs = lexPairs(src);
+    const merged = new Map();
+    for (const line of src.split(/\r?\n/)) {
+      const m = line.match(/^\s*#reference\s+"([^"]+)"\s*(?:\/\/.*)?$/);
+      if (!m) continue;
+      const inherited = await visit(resolvePath(dirnameOf(file),m[1]), [...stack,file]);
+      for (const [k,v] of inherited) merged.set(k,v);
+    }
+    for (const [k,v] of pairs) merged.set(k,v);
+    const textures = new Set(splitSemi(merged.get('textures')));
+    for (const [k,v] of pairs) {
+      if (/^shader_?\d+$/.test(k) || textures.has(k))
+        merged.set(k,resolvePath(dirnameOf(file),v));
+    }
+    return merged;
+  }
+  const pairs = await visit(path,[]);
+  const parsed = parsePreset([...pairs].map(([k,v]) => k+' = "'+v+'"').join('\n'));
+  // Reference-only parameter files may omit the parameters list.
+  const reserved = new Set(['shaders','textures','parameters']);
+  const names = new Set(parsed.params.map(p=>p.name));
+  for (const [k,v] of pairs) {
+    if (reserved.has(k) || splitSemi(pairs.get('textures')).includes(k) ||
+        /^(shader|alias|filter_linear|mipmap_input|wrap_mode|frame_count_mod|fbo_format|srgb_framebuffer|float_framebuffer|scale(?:_type)?(?:_[xy])?)_?\d+$/.test(k) ||
+        /_(linear|mipmap|wrap_mode)$/.test(k) || names.has(k)) continue;
+    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(v)) parsed.params.push({name:k,value:Number(v)});
+  }
+  return parsed;
+}
