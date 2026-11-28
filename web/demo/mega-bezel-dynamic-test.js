@@ -102,3 +102,35 @@ export async function verifyDynamicReflection(fx,source,ctx) {
   }));
   return report;
 }
+
+export async function verifyVisibleBezel(fx,source,ctx) {
+  // A deliberately smaller aperture leaves room for the original generated bezel.
+  for(const [key,value] of Object.entries({HSM_NON_INTEGER_SCALE:65,HSM_REFLECT_GLOBAL_AMOUNT:100,HSM_BZL_WIDTH:180,HSM_BZL_HEIGHT:180})) {
+    if(!fx.setParam(0,key,value))throw Error('Missing upstream control '+key);
+  }
+  const capture=async (variant,amount)=>{
+    if(!fx.setParam(0,'HSM_REFLECT_GLOBAL_AMOUNT',amount))throw Error('Missing reflection amount');
+    ctx.fillStyle=variant?'#0088ff':'#ff5500';ctx.fillRect(0,0,ctx.canvas.width,ctx.canvas.height);
+    fx.render(source,120,true);
+    const {pixels,width,height}=await fx.readPixels();
+    const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+    canvas.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0);
+    document.body.append(canvas);
+    return {pixels,width,height};
+  };
+  const off=await capture(0,0),warm=await capture(0,100),cool=await capture(1,100);
+  let count=0,delta=0,change=0;
+  // Compare outside the nominal 65% aperture, excluding its corners.
+  for(let y=0;y<warm.height;y++)for(let x=0;x<warm.width;x++){
+    const u=Math.abs((x+.5)/warm.width-.5),v=Math.abs((y+.5)/warm.height-.5);
+    if(!(Math.max(u,v)>.35&&Math.max(u,v)<.46&&Math.min(u,v)<.22))continue;
+    const k=(y*warm.width+x)*4;
+    const d=[0,1,2].reduce((a,c)=>a+Math.abs(warm.pixels[k+c]-off.pixels[k+c]),0)/3;
+    const e=[0,1,2].reduce((a,c)=>a+Math.abs(warm.pixels[k+c]-cool.pixels[k+c]),0)/3;
+    count++;delta+=d;change+=e;
+  }
+  const report={count,reflectionOnOff:delta/count,warmCool:change/count};
+  console.info('VISIBLE_BEZEL_PROBE',JSON.stringify(report));
+  if(report.reflectionOnOff<1||report.warmCool<1)throw Error('Visible bezel reflection not established '+JSON.stringify(report));
+  return report;
+}
