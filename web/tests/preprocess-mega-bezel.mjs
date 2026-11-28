@@ -62,4 +62,32 @@ void main(){ FragColor=getColor(Source, vec2(.5)); }
 assert.match(qualified.fragmentGlsl, /vec4 getColor\(texture2D tex_tex, sampler tex_smp, vec2 uv\)/);
 assert.match(qualified.fragmentGlsl, /getColor\(Source_tex, Source_smp, vec2\(\.5\)\)/);
 
+
+// Mega Bezel upstream has sampler2D tex in blur helper functions, but a
+// completely independent helper computes UVs in a local vec2 called tex.
+// A file-wide sampler-name rewrite must never expand that vec2 into a pair.
+const colliding = preprocessSlang(`#version 450
+#pragma stage vertex
+void main() { gl_Position = vec4(0.); }
+#pragma stage fragment
+layout(set = 0, binding = 1) uniform sampler2D Source;
+layout(location = 0) out vec4 FragColor;
+vec4 blurHelper(const sampler2D tex, vec2 uv) {
+  return texture(tex, uv);
+}
+vec4 HHLP_GetBilinearTextureSample(sampler2D in_sampler, vec2 in_coord, vec4 in_size) {
+  vec2 uv = in_coord * in_size.xy - 0.5;
+  vec2 tex = (floor(uv) + 0.5) * in_size.zw;
+  return textureLodOffset(in_sampler, tex, 0.0, ivec2(1, 0));
+}
+void main() { FragColor = blurHelper(Source, vec2(.5)); }
+`);
+assert.match(colliding.fragmentGlsl, /vec2 tex = \(floor\(uv\) \+ 0\.5\) \* in_size\.zw;/);
+assert.match(colliding.fragmentGlsl, /textureLodOffset\(sampler2D\(in_sampler_tex, in_sampler_smp\), tex, 0\.0, ivec2\(1, 0\)\)/);
+assert.doesNotMatch(colliding.fragmentGlsl, /vec2 tex_tex|tex_tex, tex_smp =/);
+assert.match(colliding.fragmentGlsl, /blurHelper\(Source_tex, Source_smp, vec2\(\.5\)\)/);
+assert.match(colliding.fragmentGlsl, /texture\(sampler2D\(slangfxSamplerArg\d+_tex, slangfxSamplerArg\d+_smp\), uv\)/);
+// No collision: keep existing naming/rewriting stable.
+assert.match(qualified.fragmentGlsl, /vec4 getColor\(texture2D tex_tex, sampler tex_smp, vec2 uv\)/);
+
 console.log('Mega Bezel compiler compatibility tests passed');
