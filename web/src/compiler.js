@@ -100,11 +100,8 @@ export async function compileSlang(source, { path = '<inline>', readFile, glslan
  * so keeping inactive declarations causes duplicate WebGPU layout entries.
  * Preserve original binding numbers, which shader code already uses. */
 export function filterActiveSamplers(samplers, vertexWGSL, fragmentWGSL) {
-  const compiled = vertexWGSL + '\\n' + fragmentWGSL;
-  return samplers.filter(s => {
-    const escaped = s.name.replace(/[.*+?^\x24{}()|[\\]\\]/g, '\\\\$&');
-    return new RegExp('\\\\bvar\\\\s+' + escaped + '_tex\\\\s*:').test(compiled);
-  });
+  const compiled = vertexWGSL + '\n' + fragmentWGSL;
+  return samplers.filter(s => new RegExp('\\bvar\\s+' + s.name + '_tex\\s*:').test(compiled));
 }
 
 /** Convenience: which WGSL declarations actually made it into each stage.
