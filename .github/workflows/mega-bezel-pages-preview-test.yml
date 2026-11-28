@@ -1,0 +1,36 @@
+name: Validate isolated Mega Bezel Pages preview without deploying
+on:
+  push:
+    branches: [mega-bezel-pages-preview]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stage-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Preserve existing v5 and original docs workflow paths
+        run: |
+          git fetch --depth=1 origin main
+          git diff --exit-code origin/main -- web/demo/app-v5.js web/demo/offline-v5.html web/src
+      - name: Stage pinned official Mega Bezel preview
+        run: |
+          mkdir -p _site
+          bash web/tools/stage-mega-bezel-preview.sh
+      - name: Validate every required preview asset and JavaScript syntax
+        run: |
+          node --check _site/mega-bezel-preview/web/demo/offline-mega-bezel.js
+          node --check _site/mega-bezel-preview/web/demo/mega-bezel-audio-passthrough.js
+          node --check _site/mega-bezel-preview/web/src/engine.js
+          python3 -m http.server --directory _site 8765 >/tmp/mb-pages-server.log 2>&1 &
+          for i in $(seq 1 40); do curl -fsS http://localhost:8765/mega-bezel-preview/index.html >/dev/null && break || sleep 0.25; done
+          curl -fsS http://localhost:8765/mega-bezel-preview/index.html >/dev/null
+          curl -fsS http://localhost:8765/mega-bezel-preview/web/demo/offline-mega-bezel.html >/dev/null
+          curl -fsS http://localhost:8765/mega-bezel-preview/web/src/engine.js >/dev/null
+          curl -fsS http://localhost:8765/mega-bezel-preview/shaders/upstream/bezel/Mega_Bezel/Presets/MBZ__3__STD.slangp >/dev/null
+          echo 'ISOLATED_IPHONE_PREVIEW_ASSETS_VERIFIED'
