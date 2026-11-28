@@ -2,7 +2,12 @@
 set -euo pipefail
 # An isolated preview under /mega-bezel-preview/, never replacing v5 or docs.
 cd "$(dirname "$0")/../.."
-revision=ecdc1880c44a18c2c9e270acc4b4b9a8bd074c82
+revision=c8fbeceb764ec4ea77e9d66f5887bef5c3ae8ab3
+validated_run=46194821114
+# Only publish a bundle from the exact successful A/V regression run.
+run_info=$(gh api repos/ralphistic/slangfx/actions/runs/$validated_run)
+test "$(jq -r .head_sha <<<"$run_info")" = "$revision"
+test "$(jq -r .conclusion <<<"$run_info")" = success
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/src"
@@ -13,6 +18,11 @@ bash "$tmp/src/web/tools/import-mega-bezel.sh"
 destination="_site/mega-bezel-preview"
 sudo mkdir -p "$destination/web" "$destination/shaders"
 sudo cp -r "$tmp/src/web/demo" "$tmp/src/web/src" "$tmp/src/web/vendor" "$destination/web/"
+mkdir -p "$tmp/generated"
+gh run download "$validated_run" --repo ralphistic/slangfx --name mega-bezel-precompiled-wgsl --dir "$tmp/generated"
+test -s "$tmp/generated/mega-bezel-std.json"
+sudo mkdir -p "$destination/web/generated"
+sudo cp "$tmp/generated/mega-bezel-std.json" "$destination/web/generated/"
 sudo cp -r "$tmp/src/shaders/upstream" "$destination/shaders/upstream"
 sudo tee "$destination/index.html" >/dev/null <<'HTML'
 <!doctype html>
