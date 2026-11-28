@@ -1,6 +1,6 @@
 <!doctype html><meta charset="utf-8"><title>Mega Bezel smoke test</title><pre id="log"></pre><script type="module">
 import {SlangFx,loadToolchain} from '../src/index.js';
-import {verifyDynamicReflection} from './mega-bezel-dynamic-test.js';
+import {verifyDynamicReflection,verifyVisibleBezel} from './mega-bezel-dynamic-test.js';
 const log=document.querySelector('#log');
 const say=s=>{log.textContent+=s+'\n';console.log(s)};
 const root=new URL('../../',location.href);
@@ -107,6 +107,7 @@ if(name==='MBZ__3__STD'){
   variantCanvas.width=second.width;variantCanvas.height=second.height;
   variantCanvas.getContext('2d').putImageData(new ImageData(second.pixels,second.width,second.height),0,0);
   document.body.append(variantCanvas);
+  window.visibleBezel=await verifyVisibleBezel(fx,src,c);
 }
 
 
