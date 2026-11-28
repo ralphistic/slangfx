@@ -1,5 +1,5 @@
 import {chromium} from 'playwright';
-import {readFileSync} from 'node:fs';
+import {readFileSync,copyFileSync} from 'node:fs';
 
 const sample=process.env.SAMPLE_VIDEO||'/tmp/mega-bezel-10frames.mp4';
 if(readFileSync(sample).length<2000)throw Error('Synthetic source video was not generated');
@@ -25,5 +25,7 @@ try{
  const bytes=readFileSync(await download.path());
  const brand=bytes.subarray(4,12).toString('latin1');
  if(bytes.length<1024||!brand.includes('ftyp'))throw Error('Exported MP4 missing valid header, length '+bytes.length+' head '+brand);
+ copyFileSync(await download.path(),'mega-bezel-test-6frames.mp4');
+ console.log('OFFLINE_EXPORT_FILE_SAVED mega-bezel-test-6frames.mp4');
  console.log('OFFLINE_EXPORT_VERIFIED',JSON.stringify({bytes:bytes.length,status,filename:download.suggestedFilename()}));
 }finally{await browser.close();}
