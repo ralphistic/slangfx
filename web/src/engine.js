@@ -589,6 +589,7 @@ export class SlangFx {
   static async create(opts) {
     const fx = new SlangFx();
     fx.toolchain = opts.toolchain;
+    fx.precompiledModules = opts.precompiledModules ?? null;
     fx.readFile = opts.readFile;
     fx.readImage = opts.readImage ?? (async (path) => {
       const res = await fetch(path);
@@ -667,6 +668,11 @@ export class SlangFx {
     const key = `${path}|${textureLodWorkaround ? 'lod' : 'std'}`;
     if (!this.moduleCache.has(key)) {
       this.moduleCache.set(key, (async () => {
+        if (this.precompiledModules) {
+          const mod = this.precompiledModules[key];
+          if (!mod || mod.path !== path || !mod.vertWgsl?.includes('@vertex') || !mod.fragWgsl?.includes('@fragment')) throw new Error('Missing or invalid precompiled shader: '+key);
+          return mod;
+        }
         const src = await this.readFile(path);
         return compileSlang(src, {
           path,
