@@ -60,6 +60,7 @@ window.results=[];
 globalThis.__slangfxMegaDebug = true;
 const presetNames=['MBZ__5__POTATO','MBZ__3__STD'];
 const requestedPreset=new URLSearchParams(location.search).get('preset');
+const fastHighResolution=new URLSearchParams(location.search).get('fast')==='1';
 if(requestedPreset && !presetNames.includes(requestedPreset)) throw Error('Unknown preset: '+requestedPreset);
 try{
 const toolchain=await loadToolchain();
@@ -110,7 +111,7 @@ for(let y=Math.floor(height/4);y<Math.floor(height*3/4);y+=4)
 const meanChroma=chromaSum/n;
 console.info('FINAL_CENTER_CHROMA',name,meanChroma.toFixed(3));
 if(meanChroma<12)throw Error('Output has no visible coloured test pattern; mean center chroma '+meanChroma.toFixed(3));
-if(name==='MBZ__3__STD'){
+if(name==='MBZ__3__STD' && !fastHighResolution){
   window.dynamicResult=await verifyDynamicReflection(fx,src,c);
   const second=await fx.readPixels();
   const variantCanvas=document.createElement('canvas');
