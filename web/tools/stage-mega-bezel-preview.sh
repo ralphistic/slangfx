@@ -11,14 +11,13 @@ git archive FETCH_HEAD | tar -x -C "$tmp/src"
 bash "$tmp/src/web/tools/import-mega-bezel.sh"
 # Compile exact original shaders on a desktop GitHub runner, not the iPhone.
 npm ci --prefix "$tmp/src/web" --no-audit --no-fund
+node "$tmp/src/web/tools/precompile-mega-bezel.mjs" "$tmp/src/web/demo/precompiled"
 
 
 destination="_site/mega-bezel-preview"
 sudo mkdir -p "$destination/web" "$destination/shaders"
 sudo cp -r "$tmp/src/web/demo" "$tmp/src/web/src" "$tmp/src/web/vendor" "$destination/web/"
 sudo cp -r "$tmp/src/shaders/upstream" "$destination/shaders/upstream"
-node "$tmp/src/web/tools/precompile-mega-bezel.mjs" "$destination/web/demo/precompiled"
-sudo chmod -R a+rX "$destination/web/demo/precompiled"
 
 sudo tee "$destination/index.html" >/dev/null <<'HTML'
 <!doctype html>
