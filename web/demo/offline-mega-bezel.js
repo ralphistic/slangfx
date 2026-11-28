@@ -4,7 +4,7 @@
  */
 import {SlangFx} from '../src/index.js';
 import {makeFramePlan,containRect,getExportBitrate} from './mega-bezel-export-core.js';
-import {copyOriginalAacIntoRenderedMp4} from './mega-bezel-audio-passthrough.js';
+import {copyOriginalAacIntoRenderedMp4,validateOriginalAudio} from './mega-bezel-audio-passthrough.js';
 
 const el = id => document.getElementById(id);
 const video=el('video'),preview=el('preview'),fileInput=el('file');
@@ -166,6 +166,10 @@ async function exportMP4() {
    const size=preparedSize;
    const preserveAudio=audioSelect.value==='preserve';
    if(preserveAudio&&!fileInput.files?.[0])throw new Error('Missing original media file needed for audio passthrough');
+   if(preserveAudio){setStatus('Validating original audio before rendering…');await validateOriginalAudio(fileInput.files[0]);}
+   const timings={rebuild:0,seek:0,draw:0,gpuReadback:0,encode:0,write:0,flush:0,audio:0};
+   const started=performance.now();
+   let tick=performance.now();
    progress.max=plan.count;
    setStatus('Checking H.264 encoder and disk-backed output…');
    const config=await chooseEncoding(size);
@@ -189,7 +193,7 @@ async function exportMP4() {
    video.pause();
    setStatus('Resetting Mega Bezel frame history…');
    // A fresh shader runtime avoids prior preview/feedback frames leaking into export.
-   await fx.rebuild();
+   tick=performance.now();await fx.rebuild();timings.rebuild+=performance.now()-tick;
    if(fx.layers[0]?.error)throw new Error('Shader rebuild failed: '+fx.layers[0].error);
    await configureOriginalReflection();
    for(let i=0;i<plan.count;i++){
@@ -197,26 +201,27 @@ async function exportMP4() {
      if(failure)throw failure;
      const time=plan.sampleSec(i);
      setStatus('Seeking and rendering frame '+(i+1)+' / '+plan.count);
-     await seekTo(time);
+     tick=performance.now();await seekTo(time);timings.seek+=performance.now()-tick;
      checkAborted();
-     drawCurrentFrame();
-     fx.render(sourceCanvas,i/30,true);
-     const {pixels}=await fx.readPixels();
-     checkAborted();
+     tick=performance.now();drawCurrentFrame();timings.draw+=performance.now()-tick;
+     tick=performance.now();fx.render(sourceCanvas,i/30,true);
+     const {pixels}=await fx.readPixels();timings.gpuReadback+=performance.now()-tick;
+     checkAborted();tick=performance.now();
      const frame=new VideoFrame(pixels,{
        format:'RGBA',codedWidth:size,codedHeight:size,
        timestamp:plan.timestampUs(i),duration:plan.durationUs(i),
      });
      try{encoder.encode(frame,{keyFrame:i%60===0});}finally{frame.close();}
      if(encoder.encodeQueueSize>3)await encoder.flush();
-     await writeQueue;
+     timings.encode+=performance.now()-tick;tick=performance.now();await writeQueue;timings.write+=performance.now()-tick;
      if(failure)throw failure;
      completed=i+1;
      progress.value=completed;
+     if(completed%10===0||completed===plan.count){const report=Object.entries(timings).map(([k,v])=>k+' '+(v/1000).toFixed(2)+'s').join(', ');setStatus('Rendered '+completed+'/'+plan.count+' frames in '+((performance.now()-started)/1000).toFixed(1)+'s\n'+report);console.info('MEGA_BEZEL_PROFILE',JSON.stringify({completed,...timings}));}
      if(i%3===0)await delay();
    }
    setStatus('Finishing MP4: '+completed+' / '+plan.count+' frames…');
-   await encoder.flush();
+   tick=performance.now();await encoder.flush();timings.flush+=performance.now()-tick;
    if(failure)throw failure;
    if(encodedCount!==plan.count)throw new Error('Encoded frame count mismatch '+encodedCount+' / '+plan.count);
    muxer.finalize();
@@ -234,7 +239,7 @@ async function exportMP4() {
      const audioHandle=await opfs.getFileHandle(audioName,{create:true});
      const audioWriter=await audioHandle.createWritable();
      try{
-       const audioResult=await copyOriginalAacIntoRenderedMp4({
+       tick=performance.now();const audioResult=await copyOriginalAacIntoRenderedMp4({
          original:fileInput.files[0],rendered:file,writer:audioWriter,
          duration:plan.count/30,
          shouldCancel:()=>cancelRequested,
@@ -242,7 +247,7 @@ async function exportMP4() {
        });
        file=await audioHandle.getFile();
        if(file.size<1024)throw new Error('Audio-preserving MP4 is unexpectedly small');
-       soundLabel='ORIGINAL_AAC';
+       timings.audio+=performance.now()-tick;soundLabel='ORIGINAL_AAC';
        console.info('ORIGINAL_AAC_PRESERVED',JSON.stringify(audioResult));
      }catch(error){
        await audioWriter.abort().catch(()=>{});
@@ -257,7 +262,7 @@ async function exportMP4() {
    // Desktop browser auto-download remains for CI. iPhone users may tap the
    // Save finished MP4 button after asynchronous export to regain user gesture.
    saveCompletedMP4();
-   setStatus('MP4 finished: '+encodedCount+' frames, '+size+' × '+size+', 30 FPS ('+(file.size/1048576).toFixed(1)+' MiB).\n'+(preserveAudio?'Original AAC soundtrack copied without recompression.':'VIDEO ONLY — no soundtrack.')+' Tap Save finished MP4 if the download does not begin.');
+   setStatus('MP4 finished: '+encodedCount+' frames, '+size+' × '+size+', 30 FPS ('+(file.size/1048576).toFixed(1)+' MiB).\n'+(preserveAudio?'Original AAC soundtrack copied without recompression.':'VIDEO ONLY — no soundtrack.')+' Tap Save finished MP4 if the download does not begin.\n'+Object.entries(timings).map(([k,v])=>k+' '+(v/1000).toFixed(2)+'s').join(', '));
  }catch(error){
    setStatus('Export stopped after '+completed+' frames: '+(error.message||String(error)));
  }finally{
