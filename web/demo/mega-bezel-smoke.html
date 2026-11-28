@@ -4,6 +4,56 @@ const log=document.querySelector('#log');
 const say=s=>{log.textContent+=s+'\n';console.log(s)};
 const root=new URL('../../',location.href);
 const get=async p=>{const r=await fetch(new URL(p,root));if(!r.ok)throw Error(p+': '+r.status);return r};
+// Diagnostic readback of the 30 real intermediate GPU passes. This is
+// intentionally outside the production engine. It identifies where content
+// disappears and whether the reflection pass actually carries screen colour.
+function decodeHalf(v) {
+ const sign=(v&32768)?-1:1, e=(v>>10)&31, f=v&1023;
+ if(!e)return sign*Math.pow(2,-14)*(f/1024);
+ if(e===31)return f?NaN:sign*Infinity;
+ return sign*Math.pow(2,e-15)*(1+f/1024);
+}
+async function probePasses(fx) {
+ const rt=fx.layers[0]?.runtime;
+ if(!rt)return;
+ const device=fx.device, enc=device.createCommandEncoder(), recs=[];
+ for(const [index,ps] of rt.passes.entries()){
+  const bpp=ps.format==='rgba16float'?8:
+    ['rgba8unorm','rgba8unorm-srgb'].includes(ps.format)?4:0;
+  if(!bpp){console.info('PASS_PROBE_SKIP',index,ps.format);continue;}
+  const w=ps.outW,h=ps.outH,bpr=Math.ceil(w*bpp/256)*256;
+  const buffer=device.createBuffer({size:bpr*h,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+  enc.copyTextureToBuffer({texture:ps.outTex,mipLevel:0},{buffer,bytesPerRow:bpr,rowsPerImage:h},[w,h,1]);
+  recs.push({index,ps,w,h,bpp,bpr,buffer});
+ }
+ device.queue.submit([enc.finish()]);
+ for(const rec of recs){
+  const {index,ps,w,h,bpp,bpr,buffer}=rec;
+  try{
+   await buffer.mapAsync(GPUMapMode.READ);
+   const dv=new DataView(buffer.getMappedRange());
+   let ci=0,ei=0,central=0,edges=0,chromatic=0,ec=0;
+   for(let yy=0;yy<16;yy++)for(let xx=0;xx<16;xx++){
+    const x=Math.min(w-1,Math.floor((xx+0.5)*w/16));
+    const y=Math.min(h-1,Math.floor((yy+0.5)*h/16));
+    const pos=y*bpr+x*bpp;
+    const rgb=bpp===8?
+      [decodeHalf(dv.getUint16(pos,true)),decodeHalf(dv.getUint16(pos+2,true)),decodeHalf(dv.getUint16(pos+4,true))]:
+      [dv.getUint8(pos)/255,dv.getUint8(pos+1)/255,dv.getUint8(pos+2)/255];
+    const lum=rgb.reduce((a,b)=>a+b,0)/3;
+    const chroma=Math.max(...rgb)-Math.min(...rgb);
+    if(xx>=4&&xx<12&&yy>=4&&yy<12){ci++;central+=lum;if(chroma>.1)chromatic++;}
+    if(xx<3||xx>=13||yy<3||yy>=13){ei++;edges+=lum;if(chroma>.1)ec++;}
+   }
+   const data={pass:index,alias:ps.slangp?.alias??null,size:w+'x'+h,format:ps.format,
+    centerLum:Number((central/ci).toFixed(4)),centerColored:Number((chromatic/ci).toFixed(3)),
+    edgeLum:Number((edges/ei).toFixed(4)),edgeColored:Number((ec/ei).toFixed(3))};
+   console.info('PASS_PROBE',JSON.stringify(data));
+  }catch(e){console.error('PASS_PROBE_ERROR',index,String(e))}
+  finally{try{buffer.unmap()}catch{}buffer.destroy()}
+ }
+}
+
 window.results=[];
 // Test logging only. No changes to the production renderer unless this opt-in flag is set.
 globalThis.__slangfxMegaDebug = true;
@@ -28,9 +78,22 @@ if(!fx.activeLayers.length)throw Error('No active shader');
 fx.device.pushErrorScope('validation');
 fx.render(src,0,true);
 const {pixels,width,height}=await fx.readPixels();
+if(name==='MBZ__3__STD')await probePasses(fx);
 const err=await fx.device.popErrorScope();if(err)throw Error(err.message);
 const out=document.createElement('canvas');out.width=width;out.height=height;out.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0);document.body.append(out);
 if(!pixels.some((v,i)=>i%4!==3&&v!==0))throw Error('Black output');
+let n=0,chromaSum=0;
+for(let y=Math.floor(height/4);y<Math.floor(height*3/4);y+=4)
+ for(let x=Math.floor(width/4);x<Math.floor(width*3/4);x+=4){
+  const k=(y*width+x)*4;
+  const rgb=[pixels[k],pixels[k+1],pixels[k+2]];
+  chromaSum+=Math.max(...rgb)-Math.min(...rgb);
+  n++;
+ }
+const meanChroma=chromaSum/n;
+console.info('FINAL_CENTER_CHROMA',name,meanChroma.toFixed(3));
+if(meanChroma<12)throw Error('Output has no visible coloured test pattern; mean center chroma '+meanChroma.toFixed(3));
+
 window.results.push({name,ok:true});say(name+' rendered');
 }catch(e){window.results.push({name,ok:false,error:String(e.stack||e)});say(name+' '+e.stack)}finally{fx?.destroy()}
 }
