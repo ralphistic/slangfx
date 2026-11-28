@@ -884,7 +884,7 @@ export class SlangFx {
    *        (null = reuse the current input contents)
    * @param {number} [timeSec] shader Time; defaults to a wall clock
    */
-  render(source = null, timeSec = undefined) {
+  render(source = null, timeSec = undefined, strict = false) {
     if (!this.inputTexture) return;
     if (timeSec == null) {
       if (this.startTime == null) this.startTime = performance.now();
@@ -898,6 +898,7 @@ export class SlangFx {
           [this.inputW, this.inputH]
         );
       } catch (e) {
+        if (strict) throw e;
         // e.g. video not ready yet
       }
     }
