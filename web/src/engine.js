@@ -264,6 +264,7 @@ class PresetRuntime {
         });
         device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: gpuTex }, [bitmap.width, bitmap.height]);
         this.extTextures.set(tex.name, {
+          texture: gpuTex,
           view: gpuTex.createView(),
           sampler: device.createSampler({
             magFilter: tex.filterLinear ? 'linear' : 'nearest',
@@ -550,6 +551,8 @@ class PresetRuntime {
   }
 
   destroy() {
+    for (const ext of this.extTextures.values()) ext.texture?.destroy();
+    this.extTextures.clear();
     for (const ps of this.passes) {
       ps.outTex?.destroy();
       ps.feedbackTex?.destroy();
@@ -560,6 +563,16 @@ class PresetRuntime {
 }
 
 /* ---------------------------------------------------------------------- */
+
+/** Return only the shader that triggered a recoverable derivative-uniformity
+ * error. Other shaders keep the original mip/derivative sampling behavior.
+ */
+export function uniformityFailureModulePath(error) {
+  const message = String(error?.message ?? error);
+  if (!/uniform control flow/.test(message)) return null;
+  const match = message.match(/^(.+?\.slang)(?::|\s+pass\s+\d+:)/);
+  return match?.[1] ?? null;
+}
 
 /**
  * Public engine. See web/README.md for the embedding guide.
@@ -742,32 +755,42 @@ export class SlangFx {
       if (!layer.enabled) continue;
       if (layer.maskState) this._buildLayerMask(layer);
       const layerInput = inputView;
-      const buildOnce = async (compileOpts) => {
-        const preset = await loadPreset(layer.path, this.readFile.bind(this));
-        const modules = [];
-        for (const [i, pass] of preset.passes.entries()) {
-          const start = globalThis.__slangfxMegaDebug ? performance.now() : 0;
-          if (start) console.info('[Mega Bezel compile]', i + 1, '/', preset.passes.length, compileOpts.textureLodWorkaround ? 'explicit LOD' : 'original', pass.path);
-          modules.push(await this.compileModule(pass.path, compileOpts));
-          if (start) console.info('[Mega Bezel compiled]', i + 1, '/', preset.passes.length, Math.round(performance.now() - start), 'ms');
-        }
-        const rt = new PresetRuntime(this, preset, modules, layerInput, this.inputW, this.inputH);
-        rt.maskView = layer.maskView ?? null;   // `Mask` sampler for custom shaders
-        rt.textureOverrides = layer.textureOverrides ?? null;
-        if (layer.savedParams)
-          for (const [k, v] of layer.savedParams) rt.paramValues.set(k, v);
-        await rt.build();
-        return rt;
-      };
       try {
-        let rt;
-        try {
-          rt = await buildOnce({});
-        } catch (e) {
-          if (!/uniform control flow/.test(String(e.message ?? e))) throw e;
-          // Retry with the textureLod uniformity workaround.
-          rt = await buildOnce({ textureLodWorkaround: true });
+        const preset = await loadPreset(layer.path, this.readFile.bind(this));
+        const explicitLod = new Set();
+        let rt = null;
+        // Recover only modules that WebGPU rejects for implicit derivatives.
+        // Keep the other passes and their cached original shaders unchanged.
+        for (let attempt = 0; attempt <= preset.passes.length; attempt++) {
+          let candidate = null;
+          try {
+            const modules = [];
+            for (const [i, pass] of preset.passes.entries()) {
+              const fallback = explicitLod.has(pass.path);
+              const start = globalThis.__slangfxMegaDebug ? performance.now() : 0;
+              if (start) console.info('[Mega Bezel compile]', i + 1, '/', preset.passes.length, fallback ? 'explicit LOD' : 'original', pass.path);
+              modules.push(await this.compileModule(pass.path, { textureLodWorkaround: fallback }));
+              if (start) console.info('[Mega Bezel compiled]', i + 1, '/', preset.passes.length, Math.round(performance.now() - start), 'ms');
+            }
+            candidate = new PresetRuntime(this, preset, modules, layerInput, this.inputW, this.inputH);
+            candidate.maskView = layer.maskView ?? null;
+            candidate.textureOverrides = layer.textureOverrides ?? null;
+            if (layer.savedParams)
+              for (const [k, v] of layer.savedParams) candidate.paramValues.set(k, v);
+            await candidate.build();
+            rt = candidate;
+            break;
+          } catch (e) {
+            candidate?.destroy();
+            const failingPath = uniformityFailureModulePath(e);
+            if (!failingPath || explicitLod.has(failingPath) ||
+                !preset.passes.some(pass => pass.path === failingPath)) throw e;
+            explicitLod.add(failingPath);
+            console.info('[Mega Bezel recoverable uniformity error]', failingPath,
+              'retrying explicit LOD for this shader only');
+          }
         }
+        if (!rt) throw new Error('Exceeded shader uniformity retry budget');
         layer.runtime = rt;
         if (layer.maskState) {
           layer.blendTex = this.device.createTexture({
