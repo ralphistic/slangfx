@@ -14,3 +14,13 @@ jobs:
       - run: node --experimental-default-type=module web/tests/preset-references.mjs
       - run: bash web/tools/import-mega-bezel.sh
       - run: node --experimental-default-type=module web/tests/mega-bezel-upstream.mjs
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8765 > /tmp/mega-bezel-server.log 2>&1 &
+          node web/tests/mega-bezel-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mega-bezel-smoke
+          path: mega-bezel-smoke.png
