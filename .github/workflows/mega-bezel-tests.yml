@@ -1,7 +1,7 @@
 name: Mega Bezel preset tests
 on:
   push:
-    branches: [mega-bezel-integration]
+    branches: [mega-bezel-integration, mega-bezel-512-visual-validation]
   workflow_dispatch:
 concurrency:
   group: mega-bezel-${{ github.ref }}
