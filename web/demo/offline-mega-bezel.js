@@ -256,7 +256,7 @@ async function exportMP4() {
    // Desktop browser auto-download remains for CI. iPhone users may tap the
    // Save finished MP4 button after asynchronous export to regain user gesture.
    saveCompletedMP4();
-   setStatus('MP4 finished: '+encoded+' frames, '+size+' × '+size+', 30 FPS ('+(file.size/1048576).toFixed(1)+' MiB).\n'+(preserveAudio?'Original AAC soundtrack copied without recompression.':'VIDEO ONLY — no soundtrack.')+' Tap Save finished MP4 if the download does not begin.');
+   setStatus('MP4 finished: '+encodedCount+' frames, '+size+' × '+size+', 30 FPS ('+(file.size/1048576).toFixed(1)+' MiB).\n'+(preserveAudio?'Original AAC soundtrack copied without recompression.':'VIDEO ONLY — no soundtrack.')+' Tap Save finished MP4 if the download does not begin.');
  }catch(error){
    setStatus('Export stopped after '+completed+' frames: '+(error.message||String(error)));
  }finally{
