@@ -1,0 +1,80 @@
+name: Mega Bezel Safari precompiled shader and AAC video regression
+on:
+  push:
+    branches: [mega-bezel-ios-precompiled]
+  workflow_dispatch:
+concurrency:
+  group: mega-bezel-ios-precompiled-__DOLLAR__{{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  precompile-and-render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check Safari and v5 isolation changes
+        run: |
+          node --check web/tools/precompile-mega-bezel.mjs
+          node --check web/demo/mega-bezel-precompiled-loader.js
+          node --check web/demo/offline-mega-bezel.js
+          node --check web/src/engine.js
+          node --experimental-default-type=module web/tests/mega-bezel-export-core.mjs
+          git diff --exit-code origin/main -- web/demo/app-v5.js web/demo/offline-v5.html
+      - name: Load exact upstream libretro shaders and node toolchain
+        run: |
+          bash web/tools/import-mega-bezel.sh
+          npm ci --prefix web
+      - name: Precompile 30 original STD shaders in CI (both uniformity variants)
+        run: |
+          node web/tools/precompile-mega-bezel.mjs
+          test -s web/demo/precompiled/manifest.json
+          test -s web/demo/precompiled/pass-00-std.json
+          test -s web/demo/precompiled/pass-00-lod.json
+          du -sh web/demo/precompiled
+      - name: Install browser and prepare original AAC test source
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+          ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i testsrc2=size=128x128:rate=30 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 0.4 -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 192k -ac 2 -y /tmp/mega-bezel-aac-source.mp4
+      - name: Confirm no wasm translations and export 30fps MP4 + bit-exact AAC
+        run: |
+          python3 -m http.server 8765 >/tmp/mb-safari-precompiled-server.log 2>&1 &
+          node web/tests/mega-bezel-offline-export-browser.mjs
+      - name: Decode and check the generated MP4 including source AAC packets
+        run: |
+          ffmpeg -nostdin -hide_banner -loglevel error -i mega-bezel-test-6frames.mp4 -f null -
+          python3 - <<'PY'
+          import json,subprocess
+          source='/tmp/mega-bezel-aac-source.mp4'; output='mega-bezel-test-6frames.mp4'
+          def probe(path,*args):
+            return json.loads(subprocess.check_output(['ffprobe','-v','error',*args,'-of','json',path]))
+          streams=probe(output,'-count_frames','-show_entries','stream=codec_name,width,height,avg_frame_rate,nb_read_frames,channels')['streams']
+          v=next(s for s in streams if s['codec_name']=='h264')
+          a=next(s for s in streams if s['codec_name']=='aac')
+          assert (v['width'],v['height'],v['avg_frame_rate'],int(v['nb_read_frames']))==(512,512,'30/1',6),v
+          assert a['channels']==2,a
+          def hashes(p):
+            return [x['data_hash'] for x in probe(p,'-select_streams','a:0','-show_entries','packet=data_hash','-show_data_hash','SHA256')['packets']]
+          old,new=hashes(source),hashes(output)
+          assert len(new)>3 and new==old[:len(new)],(old,new)
+          frame=subprocess.check_output(['ffmpeg','-hide_banner','-loglevel','error','-i',output,'-vf','scale=32:32','-f','rawvideo','-pix_fmt','rgb24','-'])
+          n=32*32*3
+          assert len(frame)==6*n,len(frame)
+          frames=[frame[i*n:(i+1)*n] for i in range(6)]
+          assert any(sum(x)/len(x)>3 for x in frames)
+          assert any(frames[i]!=frames[i+1] for i in range(5))
+          print('SAFARI_PRECOMPILED_REAL_AV_VERIFIED',json.dumps({'video':v,'audio':a,'same_aac_packets':len(new)}))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mega-bezel-ios-precompiled-assets-and-mp4
+          path: |
+            web/demo/precompiled/manifest.json
+            mega-bezel-test-6frames.mp4
