@@ -13,11 +13,14 @@ for(const name of ['MBZ__5__POTATO','MBZ__3__STD']){
 let fx;
 try{
 fx=await SlangFx.create({toolchain,readFile:async p=>(await get(p)).text(),readImage:async p=>createImageBitmap(await (await get(p)).blob())});
-fx.device.pushErrorScope('validation');
 await fx.setSourceSize(256,256);
 await fx.addLayer('shaders/upstream/bezel/Mega_Bezel/Presets/'+name+'.slangp');
 if(fx.layers[0].error)throw Error(fx.layers[0].error);
 if(!fx.activeLayers.length)throw Error('No active shader');
+// SlangFx may attempt an invalid implicit-derivative shader then recover by
+// rebuilding with textureLod; do not count that handled validation error as a
+// failure of the final pipeline. Scope ONLY the actual render/readback.
+fx.device.pushErrorScope('validation');
 fx.render(src,0,true);
 const {pixels,width,height}=await fx.readPixels();
 const err=await fx.device.popErrorScope();if(err)throw Error(err.message);
