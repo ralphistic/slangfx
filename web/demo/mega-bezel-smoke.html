@@ -66,10 +66,19 @@ const toolchain=await loadToolchain();
 const src=document.createElement('canvas');src.width=src.height=256;
 const c=src.getContext('2d');c.fillStyle='#202020';c.fillRect(0,0,256,256);c.fillStyle='#ff8040';c.fillRect(32,32,192,192);c.fillStyle='#40aaff';c.fillRect(64,64,128,128);
 for(const name of (requestedPreset ? [requestedPreset] : presetNames)){
+if(name==='MBZ__3__STD'){
+  // High-resolution verification in an isolated branch. Leave Potato at 256.
+  const size=512;
+  src.width=src.height=size;
+  c.fillStyle='#202020';c.fillRect(0,0,size,size);
+  c.fillStyle='#ff8040';c.fillRect(size/8,size/8,size*3/4,size*3/4);
+  c.fillStyle='#40aaff';c.fillRect(size/4,size/4,size/2,size/2);
+}
+console.info('MEGA_BEZEL_SMOKE_SIZE',name,src.width,src.height);
 let fx;
 try{
 fx=await SlangFx.create({toolchain,readFile:async p=>(await get(p)).text(),readImage:async p=>createImageBitmap(await (await get(p)).blob())});
-await fx.setSourceSize(256,256);
+await fx.setSourceSize(src.width,src.height);
 await fx.addLayer('shaders/upstream/bezel/Mega_Bezel/Presets/'+name+'.slangp');
 if(fx.layers[0].error)throw Error(fx.layers[0].error);
 if(!fx.activeLayers.length)throw Error('No active shader');
