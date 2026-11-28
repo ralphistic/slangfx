@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>slangfx offline v5</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>slangfx <span class="accent">live</span> <span class="tag">web / WebGPU</span></h1>
+    <div class="toolbar">
+      <label class="btn">
+        Open media…
+        <input type="file" id="file-input" accept="video/*,image/*" hidden>
+      </label>
+      <button id="btn-export-png" class="btn" title="Export current frame as PNG">Export PNG</button>
+      <button id="btn-export-webm" class="btn" title="Record processed output to WebM">Record WebM</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="preview-wrap">
+      <div id="drop-hint">drop a video / image here<br><small>or use Open media…</small></div>
+      <div id="viewer" class="size-fit">
+        <div id="canvas-stack">
+          <div id="canvas-inner">
+            <canvas id="preview"></canvas>
+            <canvas id="mask-overlay"></canvas>
+          </div>
+          <button id="btn-fullscreen" class="btn" title="fullscreen (double-click the preview also works)">⛶</button>
+        </div>
+      </div>
+      <div id="view-controls">
+        <button class="btn" data-mode="fit" title="scale to fit the pane">Fit</button>
+        <button class="btn" data-mode="cover" title="fill the pane (crops)">Cover</button>
+        <button class="btn" data-mode="actual" title="native pixels — drag to pan">1:1</button>
+      </div>
+      <div id="transport">
+        <button id="btn-play" class="btn" disabled>Pause</button>
+        <input type="range" id="scrub" min="0" max="0" step="0.01" value="0" disabled>
+        <span id="time-label">--:-- / --:--</span>
+        <button id="btn-mute" class="btn" title="mute / unmute">🔊</button>
+        <input type="range" id="volume" min="0" max="1" step="0.01" value="1" title="volume">
+      </div>
+    </section>
+
+    <aside id="panel">
+      <div id="add-section">
+        <div class="search-wrap">
+          <span class="search-icon">＋</span>
+          <input type="text" id="add-layer-search" placeholder="Add a layer — search or browse" spellcheck="false" autocomplete="off">
+          <kbd>/</kbd>
+        </div>
+        <div id="add-layer-list"></div>
+      </div>
+      <h2>Layers</h2>
+      <div id="layers"></div>
+      <div class="panel-actions">
+        <button id="btn-copy-params" class="btn">Copy params</button>
+        <button id="btn-reset" class="btn">Reset</button>
+      </div>
+      <div id="status">loading toolchain…</div>
+    </aside>
+  </main>
+
+  <video id="video" hidden muted playsinline loop crossorigin="anonymous"></video>
+  <input type="file" id="stamp-file-input" accept="image/*" hidden>
+  <script type="module" src="app-v5.js"></script>
+</body>
+</html>
