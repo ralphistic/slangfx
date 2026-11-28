@@ -89,10 +89,22 @@ export async function compileSlang(source, { path = '<inline>', readFile, glslan
     fragWgsl,
     ubo,          // {size, members:[{name, offset, size}]} | null — set(0) binding(0)
     push,         // same shape | null — set(1) binding(0), the former push_constant block
-    samplers: pre.samplers, // [{name, texSet, texBinding, smpBinding}]
+    samplers: filterActiveSamplers(pre.samplers, vertWgsl, fragWgsl), // ignore inactive #ifdef declarations
     params,       // [{name, desc, default, min, max, step}]
     formatPragma: pre.formatPragma,
   };
+}
+
+/** Only the GLSL-preprocessed resources emitted into WGSL are active.
+ * An #ifdef can declare alternate samplers with the same binding number,
+ * so keeping inactive declarations causes duplicate WebGPU layout entries.
+ * Preserve original binding numbers, which shader code already uses. */
+export function filterActiveSamplers(samplers, vertexWGSL, fragmentWGSL) {
+  const compiled = vertexWGSL + '\\n' + fragmentWGSL;
+  return samplers.filter(s => {
+    const escaped = s.name.replace(/[.*+?^\x24{}()|[\\]\\]/g, '\\\\$&');
+    return new RegExp('\\\\bvar\\\\s+' + escaped + '_tex\\\\s*:').test(compiled);
+  });
 }
 
 /** Convenience: which WGSL declarations actually made it into each stage.
