@@ -3,9 +3,13 @@ on:
   push:
     branches: [mega-bezel-integration]
   workflow_dispatch:
+concurrency:
+  group: mega-bezel-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   preset-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 16
     strategy:
       fail-fast: false
       matrix:
