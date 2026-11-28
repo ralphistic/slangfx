@@ -25,7 +25,7 @@
  * formats fall back to rgba16float.
  */
 
-import { parsePreset, dirnameOf } from './slangp.js';
+import { loadPreset } from './slangp.js';
 import { compileSlang } from './compiler.js';
 import { renameReserved } from './preprocess.js';
 import { Blitter, MaskBlender } from './blit.js';
@@ -734,8 +734,7 @@ export class SlangFx {
       if (layer.maskState) this._buildLayerMask(layer);
       const layerInput = inputView;
       const buildOnce = async (compileOpts) => {
-        const presetText = await this.readFile(layer.path);
-        const preset = parsePreset(presetText, dirnameOf(layer.path));
+        const preset = await loadPreset(layer.path, this.readFile.bind(this));
         const modules = [];
         for (const pass of preset.passes) modules.push(await this.compileModule(pass.path, compileOpts));
         const rt = new PresetRuntime(this, preset, modules, layerInput, this.inputW, this.inputH);
