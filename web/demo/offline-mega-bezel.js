@@ -2,7 +2,7 @@
  * This is deliberately isolated from app-v5.js / offline-v5.html.
  * The first prototype is VIDEO ONLY. Audio preservation is not implemented.
  */
-import {SlangFx,loadToolchain} from '../src/index.js';
+import {SlangFx} from '../src/index.js';
 import {makeFramePlan,containRect,getExportBitrate} from './mega-bezel-export-core.js';
 import {copyOriginalAacIntoRenderedMp4} from './mega-bezel-audio-passthrough.js';
 
@@ -87,8 +87,9 @@ async function prepare() {
    if(!navigator.gpu)throw new Error('This browser does not expose WebGPU. Try an iOS/browser version that supports it.');
    const size=Number(sizeSelect.value);
    if(![512,1024,2048].includes(size))throw new Error('Unsupported output size');
-   setStatus('Loading original Mega Bezel shader toolchain…');
-   const toolchain=await (toolchainPromise??=loadToolchain());
+   setStatus('Loading precompiled original Mega Bezel shaders…');
+   const bundle=await (toolchainPromise??=fetch(new URL('web/generated/mega-bezel-std.json',ROOT)).then(r=>{if(!r.ok)throw Error('Precompiled shader bundle HTTP '+r.status);return r.json()}));
+   if(bundle.version!==1||bundle.preset!==PRESET||!bundle.modules)throw Error('Invalid precompiled shader bundle');
    checkAborted();
    await clearEngine();
    sourceCanvas=document.createElement('canvas');
@@ -103,14 +104,14 @@ async function prepare() {
    // Offline rendering does not need a WebGPU canvas/swapchain. The headless
    // path is the one already verified by the 256/512/1024 GPU tests.
    fx=await SlangFx.create({
-     toolchain,
+     precompiledModules:bundle.modules,
      readFile:async path=>(await get(path)).text(),
      readImage:async path=>createImageBitmap(await (await get(path)).blob()),
    });
    fx.device.lost.then(info=>{deviceLost=info.message||info.reason||'unknown reason';console.error('[Mega Bezel lost GPU device]',deviceLost);}).catch(error=>console.error('[Mega Bezel lost GPU promise]',error));
    const max=fx.device.limits.maxTextureDimension2D;
    if(max<size)throw new Error('This GPU supports at most '+max+'px textures; '+size+'px requested');
-   setStatus('Compiling 30 official STD shader passes at '+size+' × '+size+'…');
+   setStatus('Preparing 30 precompiled official STD shader passes at '+size+' × '+size+'…');
    await fx.setSourceSize(size,size);
    await fx.addLayer(PRESET);
    if(fx.layers[0]?.error||!fx.activeLayers.length)
@@ -128,7 +129,7 @@ async function prepare() {
    if(!pixels.some((v,i)=>i%4!==3&&v!==0))throw new Error('Shader returned a black/empty image');
    preparedSize=size;preparedStyle=reflectionSelect.value;
    const sampleScale=(size*size*4/1048576).toFixed(1);
-   setStatus('Ready: '+size+' × '+size+', 30 FPS. Each GPU readback uses '+sampleScale+' MiB.\nVIDEO ONLY: audio will not be included.');
+   setStatus('Ready: '+size+' × '+size+', 30 FPS. Each GPU readback uses '+sampleScale+' MiB.\nOriginal AAC preservation available.');
  }catch(error){
    console.error('[Mega Bezel shader preparation error]',error?.stack||error);
    setStatus('Preparation failed: '+(error.message||String(error)));
