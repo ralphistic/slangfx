@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { preprocessSlang, stripUnusedFragmentInputs } from '../src/preprocess.js';
-import { filterActiveSamplers } from '../src/compiler.js';
+import { filterActiveSamplers, flattenDeepWgslSums } from '../src/compiler.js';
 
 // Real GDV Mini failure: a fragment input at location 1 was declared but
 // never read, and the vertex shader emitted only location 0.
@@ -110,5 +110,22 @@ void main(){ FragColor=actual(Source,vec2(.5)); }
 assert.match(commented.fragmentGlsl, /vec2 tex = uv;/);
 assert.match(commented.fragmentGlsl, /textureLodOffset\(sampler2D\(in_sampler_tex, in_sampler_smp\), tex, 0\.0, ivec2\(0,0\)\)/);
 assert.match(commented.fragmentGlsl, /\/\/ inline vec4 unused\(const sampler2D tex/);
+
+
+// Tint can emit hundreds of left-nested additions when translating
+// Mega Bezel's cache-info-all-params.slang. Flatten ONLY exact chains.
+let chain = '0.0f';
+for (let i = 0; i < 380; i++) chain = '(' + chain + ' + x_' + i + ')';
+const longWGSL = 'var out_sum : f32;\n  out_sum = ' + chain + ';\n';
+const flattened = flattenDeepWgslSums(longWGSL);
+assert.equal((flattened.match(/out_sum = out_sum \+/g) || []).length, 380);
+assert.match(flattened, /out_sum = 0\.0f;\n  out_sum = out_sum \+ x_0;/);
+assert.match(flattened, /out_sum = out_sum \+ x_379;/);
+assert.doesNotMatch(flattened, /\({80,}/);
+assert.equal(flattenDeepWgslSums('out_sum = (a * (b + c));'), 'out_sum = (a * (b + c));');
+// Preserve the exact outer-term order and the parentheses of compound terms.
+let compound = '0.0f';
+for (let i = 0; i < 100; i++) compound = '(' + compound + ' + (x_' + i + ' * 10.0f))';
+assert.match(flattenDeepWgslSums('out_sum = '+compound+';'), /out_sum = out_sum \+ \(x_99 \* 10\.0f\);/);
 
 console.log('Mega Bezel compiler compatibility tests passed');
