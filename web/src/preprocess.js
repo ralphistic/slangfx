@@ -209,6 +209,18 @@ function rewriteForWebGPU(src) {
     }
   );
 
+  // Normalize direct forwarding macros before splitting combined sampler arguments.
+  // Otherwise COMPAT_TEXTURE(Source, uv) becomes a three-argument macro call.
+  const forwarding = new Map();
+  text = text.replace(/^[ \t]*#define[ \t]+(\w+)\((\w+)\s*,\s*(\w+)\)\s+texture\(\s*(\w+)\s*,\s*(\w+)\s*\)[ \t]*\r?$/gm,
+    (all, name, a, b, x, y) => {
+      if (a !== x || b !== y) return all;
+      forwarding.set(name, 'texture');
+      return '';
+    });
+  for (const [name, builtin] of forwarding)
+    text = text.replace(new RegExp('\\b'+name+'\\s*\\(', 'g'), builtin+'(');
+
   // 4 + 5. Rewrite uses. Skip remaining preprocessor lines so `#define
   // FOO texture(Source, ...)`-style macro bodies still get step 4 applied,
   // while `#undef`/includes/etc. are left alone structurally.
