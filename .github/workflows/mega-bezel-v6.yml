@@ -1,0 +1,79 @@
+name: Mega Bezel experimental exporter and resolution checks
+on:
+  push:
+    branches: [mega-bezel-offline-export-v6]
+  workflow_dispatch:
+concurrency:
+  group: mega-bezel-v6-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  exporter-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Parse experimental exporter
+        run: |
+          node --check web/demo/offline-mega-bezel.js
+          node --check web/demo/mega-bezel-export-core.js
+          node --check web/tests/mega-bezel-resolution-browser.mjs
+          node --check web/tests/mega-bezel-offline-export-browser.mjs
+      - name: Regression tests
+        run: node --experimental-default-type=module web/tests/mega-bezel-export-core.mjs
+      - name: Preserve v5 UI files
+        run: |
+          git diff --exit-code origin/main -- web/demo/app-v5.js web/demo/offline-v5.html
+
+  exporter-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: bash web/tools/import-mega-bezel.sh
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - name: Generate tiny deterministic source MP4 for browser export
+        run: |
+          command -v ffmpeg
+          ffmpeg -hide_banner -nostdin -loglevel error -f lavfi -i testsrc2=size=128x128:rate=30 -t 0.4 -c:v libx264 -pix_fmt yuv420p -movflags +faststart -y /tmp/mega-bezel-10frames.mp4
+          ffprobe -v error -show_entries stream=codec_name,width,height -of default=noprint_wrappers=1 /tmp/mega-bezel-10frames.mp4
+      - name: Render and encode real 6-frame WebGPU MP4
+        run: |
+          python3 -m http.server 8765 >/tmp/mega-bezel-v6-server.log 2>&1 &
+          node web/tests/mega-bezel-offline-export-browser.mjs
+
+  std-resolutions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 27
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [1024, 2048]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-default-type=module web/tests/preprocess-mega-bezel.mjs
+      - run: bash web/tools/import-mega-bezel.sh
+      - run: node --experimental-default-type=module web/tests/mega-bezel-upstream.mjs
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - name: Render original STD at ${{ matrix.size }} square, one native-resolution GPU frame
+        env:
+          SIZE: ${{ matrix.size }}
+        run: |
+          python3 -m http.server 8765 >/tmp/mega-bezel-resolution-server.log 2>&1 &
+          node web/tests/mega-bezel-resolution-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mega-bezel-std-${{ matrix.size }}
+          path: mega-bezel-${{ matrix.size }}.png
