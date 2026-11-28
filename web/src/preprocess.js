@@ -207,7 +207,7 @@ function rewriteForWebGPU(src) {
 
   // 3. Function parameters of type sampler2D.
   text = text.replace(
-    /([(,]\s*)(?:in\s+)?sampler2D\s+(\w+)/g,
+    /([(,]\s*)(?:(?:const|in)\s+)*sampler2D\s+(\w+)/g,
     (all, lead, name) => {
       roots.set(name, name);
       return `${lead}texture2D ${name}_tex, sampler ${name}_smp`;
