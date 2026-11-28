@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { preprocessSlang, stripUnusedFragmentInputs } from '../src/preprocess.js';
 import { filterActiveSamplers, flattenDeepWgslSums } from '../src/compiler.js';
+import { uniformityFailureModulePath } from '../src/engine.js';
 
 // Real GDV Mini failure: a fragment input at location 1 was declared but
 // never read, and the vertex shader emitted only location 0.
@@ -127,5 +128,14 @@ assert.equal(flattenDeepWgslSums('out_sum = (a * (b + c));'), 'out_sum = (a * (b
 let compound = '0.0f';
 for (let i = 0; i < 100; i++) compound = '(' + compound + ' + (x_' + i + ' * 10.0f))';
 assert.match(flattenDeepWgslSums('out_sum = '+compound+';'), /out_sum = out_sum \+ \(x_99 \* 10\.0f\);/);
+
+
+// Only the offending shader may receive explicit-LOD substitution. The
+// cache-info/FXAA error format includes the original pass path.
+const cause = new Error("shaders/upstream/bezel/Mega_Bezel/shaders/base/cache-info-all-params.slang: WGSL rejected: 'textureSample' must only be called from uniform control flow");
+assert.equal(uniformityFailureModulePath(cause), 'shaders/upstream/bezel/Mega_Bezel/shaders/base/cache-info-all-params.slang');
+assert.equal(uniformityFailureModulePath(new Error("shaders/upstream/blurs/shaders/royale/blur9x9.slang pass 26: uniform control flow")), 'shaders/upstream/blurs/shaders/royale/blur9x9.slang');
+assert.equal(uniformityFailureModulePath(new Error("shaders/upstream/foo.slang: sampler binding missing")), null);
+assert.equal(uniformityFailureModulePath(new Error("uniform control flow (no owning shader identified)")), null);
 
 console.log('Mega Bezel compiler compatibility tests passed');
