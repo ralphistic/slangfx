@@ -4,12 +4,26 @@
  */
 import {SlangFx,loadToolchain} from '../src/index.js';
 import {makeFramePlan,containRect,getExportBitrate} from './mega-bezel-export-core.js';
+import {copyOriginalAacIntoRenderedMp4} from './mega-bezel-audio-passthrough.js';
 
 const el = id => document.getElementById(id);
 const video=el('video'),preview=el('preview'),fileInput=el('file');
 const status=el('status'),progress=el('progress');
 const prepareButton=el('prepare'),startButton=el('start'),cancelButton=el('cancel');
 const sizeSelect=el('size'),secondsInput=el('seconds'),reflectionSelect=el('reflection');
+const audioSelect=el('audio-mode'),saveButton=el('save-file');
+let completedDownloadURL=null,completedDownloadName=null;
+function saveCompletedMP4(){
+ if(!completedDownloadURL)return;
+ const a=document.createElement('a');a.href=completedDownloadURL;a.download=completedDownloadName;
+ document.body.append(a);a.click();a.remove();
+}
+function clearCompletedMP4(){
+ if(completedDownloadURL)URL.revokeObjectURL(completedDownloadURL);
+ completedDownloadURL=completedDownloadName=null;
+ saveButton.disabled=true;
+}
+saveButton.addEventListener('click',saveCompletedMP4);
 const ROOT=new URL('../../',location.href);
 const PRESET='shaders/upstream/bezel/Mega_Bezel/Presets/MBZ__3__STD.slangp';
 let inputURL=null,fx=null,sourceCanvas=null,sourceContext=null,preparedSize=0,preparedStyle='';
@@ -21,6 +35,7 @@ function updateButtons() {
  prepareButton.disabled=busy||!hasVideo;
  startButton.disabled=busy||!hasVideo||!fx||preparedSize!==Number(sizeSelect.value)||preparedStyle!==reflectionSelect.value;
  cancelButton.disabled=!busy;
+ saveButton.disabled=!completedDownloadURL;
 }
 function drawCurrentFrame() {
  const size=sourceCanvas.width,rect=containRect(video.videoWidth,video.videoHeight,size);
@@ -134,7 +149,7 @@ async function chooseEncoding(size) {
 }
 async function exportMP4() {
  if(busy||!fx||!Number.isFinite(video.duration))return;
- busy=true;cancelRequested=false;updateButtons();
+ busy=true;cancelRequested=false;clearCompletedMP4();updateButtons();
  progress.value=0;
  let encoder=null,writer=null,opfs=null,handle=null,filename=null,writeQueue=Promise.resolve();
  let failure=null,encodedCount=0,completed=0;
@@ -148,6 +163,8 @@ async function exportMP4() {
      throw new Error('Shader settings changed; prepare the shader again');
    const plan=makeFramePlan(video.duration,Number(secondsInput.value),30);
    const size=preparedSize;
+   const preserveAudio=audioSelect.value==='preserve';
+   if(preserveAudio&&!fileInput.files?.[0])throw new Error('Missing original media file needed for audio passthrough');
    progress.max=plan.count;
    setStatus('Checking H.264 encoder and disk-backed output…');
    const config=await chooseEncoding(size);
@@ -206,16 +223,40 @@ async function exportMP4() {
    if(failure)throw failure;
    await writer.close();
    writer=null;activeWriter=null;
-   const file=await handle.getFile();
-   if(file.size<1024)throw new Error('The resulting MP4 is unexpectedly small');
-   const downloadURL=URL.createObjectURL(file);
-   const link=document.createElement('a');
-   link.href=downloadURL;
-   link.download='Mega_Bezel_STD_'+size+'x'+size+'_30fps_VIDEO_ONLY.mp4';
-   document.body.append(link);
-   link.click();link.remove();
-   setTimeout(()=>URL.revokeObjectURL(downloadURL),600000);
-   setStatus('MP4 finished: '+encodedCount+' frames, '+size+' × '+size+', 30 FPS ('+(file.size/1048576).toFixed(1)+' MiB).\nVIDEO ONLY — source audio not included. Use the browser download to Save to Files.');
+   let file=await handle.getFile();
+   if(file.size<1024)throw new Error('The rendered MP4 is unexpectedly small');
+   let soundLabel='VIDEO_ONLY';
+   if(preserveAudio){
+     checkAborted();
+     setStatus('Preserving original AAC audio packets without re-encoding…');
+     const audioName='mega-bezel-aac-'+Date.now()+'.mp4';
+     const audioHandle=await opfs.getFileHandle(audioName,{create:true});
+     const audioWriter=await audioHandle.createWritable();
+     try{
+       const audioResult=await copyOriginalAacIntoRenderedMp4({
+         original:fileInput.files[0],rendered:file,writer:audioWriter,
+         duration:plan.count/30,
+         shouldCancel:()=>cancelRequested,
+         onProgress:p=>{if(p.done)setStatus('Original AAC audio preserved: '+p.audioPackets+' packets');},
+       });
+       file=await audioHandle.getFile();
+       if(file.size<1024)throw new Error('Audio-preserving MP4 is unexpectedly small');
+       soundLabel='ORIGINAL_AAC';
+       console.info('ORIGINAL_AAC_PRESERVED',JSON.stringify(audioResult));
+     }catch(error){
+       await audioWriter.abort().catch(()=>{});
+       await opfs.removeEntry(audioName).catch(()=>{});
+       throw error;
+     }
+     await opfs.removeEntry(filename).catch(()=>{});
+   }
+   completedDownloadURL=URL.createObjectURL(file);
+   completedDownloadName='Mega_Bezel_STD_'+size+'x'+size+'_30fps_'+soundLabel+'.mp4';
+   saveButton.disabled=false;
+   // Desktop browser auto-download remains for CI. iPhone users may tap the
+   // Save finished MP4 button after asynchronous export to regain user gesture.
+   saveCompletedMP4();
+   setStatus('MP4 finished: '+encoded+' frames, '+size+' × '+size+', 30 FPS ('+(file.size/1048576).toFixed(1)+' MiB).\n'+(preserveAudio?'Original AAC soundtrack copied without recompression.':'VIDEO ONLY — no soundtrack.')+' Tap Save finished MP4 if the download does not begin.');
  }catch(error){
    setStatus('Export stopped after '+completed+' frames: '+(error.message||String(error)));
  }finally{
@@ -232,6 +273,7 @@ async function exportMP4() {
 }
 fileInput.addEventListener('change',async()=>{
  if(busy)return;
+ clearCompletedMP4();
  const file=fileInput.files?.[0];
  if(!file)return;
  await clearEngine();
@@ -252,6 +294,7 @@ fileInput.addEventListener('change',async()=>{
 });
 sizeSelect.addEventListener('change',updateButtons);
 reflectionSelect.addEventListener('change',updateButtons);
+audioSelect.addEventListener('change',updateButtons);
 prepareButton.addEventListener('click',prepare);
 startButton.addEventListener('click',exportMP4);
 cancelButton.addEventListener('click',()=>{cancelRequested=true;setStatus('Cancelling after current GPU/encoding operation…');});
