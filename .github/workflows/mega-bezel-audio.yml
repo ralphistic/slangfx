@@ -1,0 +1,52 @@
+name: Mega Bezel bit-exact soundtrack remux
+on:
+  push:
+    branches: [mega-bezel-v6-audio-passthrough]
+  workflow_dispatch:
+concurrency:
+  group: mb-aac-passthrough-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lossless-original-aac:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check code syntax, protect v5
+        run: |
+          node --check web/demo/mega-bezel-audio-passthrough.js
+          node --check web/tests/mega-bezel-audio-passthrough-browser.mjs
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - name: Generate AAC stereo source and a separate H264-only replacement video
+        run: |
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+          ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i testsrc2=size=128x128:rate=30 -f lavfi -i sine=frequency=523.25:sample_rate=48000 -t 0.4 -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 192k -y /tmp/mb-audio-original.mp4
+          ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i testsrc2=size=128x128:rate=30 -t 0.4 -c:v libx264 -pix_fmt yuv420p -an -y /tmp/mb-video-only.mp4
+          ffprobe -v error -show_entries stream=codec_name,channels -of json /tmp/mb-audio-original.mp4
+      - name: Copy original compressed audio into replacement video using web browser
+        run: |
+          python3 -m http.server 8765 >/tmp/mb-audio-server.log 2>&1 &
+          node web/tests/mega-bezel-audio-passthrough-browser.mjs
+      - name: Prove original AAC bytes unchanged and both tracks decodable
+        run: |
+          ffprobe -v error -show_entries stream=codec_name,width,height,sample_rate,channels -of json mega-bezel-passthrough-test.mp4
+          ffmpeg -hide_banner -nostdin -loglevel error -i /tmp/mb-audio-original.mp4 -map 0:a:0 -c:a copy -f adts -y /tmp/mb-source-audio.aac
+          ffmpeg -hide_banner -nostdin -loglevel error -i mega-bezel-passthrough-test.mp4 -map 0:a:0 -c:a copy -f adts -y /tmp/mb-muxed-audio.aac
+          cmp /tmp/mb-source-audio.aac /tmp/mb-muxed-audio.aac
+          ffmpeg -hide_banner -nostdin -loglevel error -i mega-bezel-passthrough-test.mp4 -f null -
+          python3 - <<'PY'
+          import json,subprocess
+          data=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries','stream=codec_name,width,height,sample_rate,channels','-of','json','mega-bezel-passthrough-test.mp4']))
+          codecs=[s['codec_name'] for s in data['streams']]
+          assert 'h264' in codecs and 'aac' in codecs, codecs
+          print('ORIGINAL_AAC_BIT_EXACT_VERIFIED',len(open('/tmp/mb-source-audio.aac','rb').read()),'bytes')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mega-bezel-aac-passthrough-test
+          path: mega-bezel-passthrough-test.mp4
