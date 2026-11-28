@@ -72,6 +72,12 @@ await fx.setSourceSize(256,256);
 await fx.addLayer('shaders/upstream/bezel/Mega_Bezel/Presets/'+name+'.slangp');
 if(fx.layers[0].error)throw Error(fx.layers[0].error);
 if(!fx.activeLayers.length)throw Error('No active shader');
+if(name==='MBZ__3__STD') {
+  const result=fx.setParam(0,'HSM_INTRO_WHEN_TO_SHOW',0);
+  console.info('INTRO_DISABLED_FOR_OFFLINE',result);
+  if(result!==1)throw Error('The upstream intro parameter is missing from the compiled preset');
+}
+
 // SlangFx may attempt an invalid implicit-derivative shader then recover by
 // rebuilding with textureLod; do not count that handled validation error as a
 // failure of the final pipeline. Scope ONLY the actual render/readback.
