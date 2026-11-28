@@ -68,7 +68,8 @@ const c=src.getContext('2d');c.fillStyle='#202020';c.fillRect(0,0,256,256);c.fil
 for(const name of (requestedPreset ? [requestedPreset] : presetNames)){
 if(name==='MBZ__3__STD'){
   // High-resolution verification in an isolated branch. Leave Potato at 256.
-  const size=512;
+  const size=Number(new URLSearchParams(location.search).get('size')||512);
+  if(![512,1024,2048].includes(size))throw Error('Invalid test resolution');
   src.width=src.height=size;
   c.fillStyle='#202020';c.fillRect(0,0,size,size);
   c.fillStyle='#ff8040';c.fillRect(size/8,size/8,size*3/4,size*3/4);
@@ -94,7 +95,7 @@ if(name==='MBZ__3__STD') {
 fx.device.pushErrorScope('validation');
 fx.render(src,0,true);
 const {pixels,width,height}=await fx.readPixels();
-if(name==='MBZ__3__STD')await probePasses(fx);
+if(name==='MBZ__3__STD' && src.width<=512)await probePasses(fx);
 const err=await fx.device.popErrorScope();if(err)throw Error(err.message);
 const out=document.createElement('canvas');out.width=width;out.height=height;out.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0);document.body.append(out);
 if(!pixels.some((v,i)=>i%4!==3&&v!==0))throw Error('Black output');
