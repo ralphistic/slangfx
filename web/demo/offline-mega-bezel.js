@@ -85,12 +85,14 @@ async function prepare() {
      if(!r.ok)throw new Error('Cannot load shader file '+path+' (HTTP '+r.status+')');
      return r;
    };
+   // Offline rendering does not need a WebGPU canvas/swapchain. The headless
+   // path is the one already verified by the 256/512/1024 GPU tests.
    fx=await SlangFx.create({
-     canvas:preview,toolchain,
+     toolchain,
      readFile:async path=>(await get(path)).text(),
      readImage:async path=>createImageBitmap(await (await get(path)).blob()),
    });
-   fx.device.lost.then(info=>{deviceLost=info.message||info.reason||'unknown reason';}).catch(()=>{});
+   fx.device.lost.then(info=>{deviceLost=info.message||info.reason||'unknown reason';console.error('[Mega Bezel lost GPU device]',deviceLost);}).catch(error=>console.error('[Mega Bezel lost GPU promise]',error));
    const max=fx.device.limits.maxTextureDimension2D;
    if(max<size)throw new Error('This GPU supports at most '+max+'px textures; '+size+'px requested');
    setStatus('Compiling 30 official STD shader passes at '+size+' × '+size+'…');
@@ -107,11 +109,13 @@ async function prepare() {
    await fx.device.queue.onSubmittedWorkDone();
    checkAborted();
    const {pixels,width,height}=await fx.readPixels();
+   preview.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0);
    if(!pixels.some((v,i)=>i%4!==3&&v!==0))throw new Error('Shader returned a black/empty image');
    preparedSize=size;preparedStyle=reflectionSelect.value;
    const sampleScale=(size*size*4/1048576).toFixed(1);
    setStatus('Ready: '+size+' × '+size+', 30 FPS. Each GPU readback uses '+sampleScale+' MiB.\nVIDEO ONLY: audio will not be included.');
  }catch(error){
+   console.error('[Mega Bezel shader preparation error]',error?.stack||error);
    setStatus('Preparation failed: '+(error.message||String(error)));
    await clearEngine();
  }finally {
