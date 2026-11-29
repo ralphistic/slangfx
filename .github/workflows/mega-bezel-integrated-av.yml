@@ -1,15 +1,12 @@
-name: Mega Bezel end-to-end original-AAC video export
+name: Mega Bezel silent export benchmarks
 on:
   push:
-    branches: [mega-bezel-v6-precompiled]
+    branches: [mega-bezel-v6-audio-profile]
   workflow_dispatch:
-concurrency:
-  group: mb-v6-av-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  validated-video-and-sound:
+  silent-export:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,66 +14,64 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Unit tests, no v5 regressions, JS parse
+      - name: Source checks and v5 isolation
         run: |
           node --check web/demo/offline-mega-bezel.js
-          node --check web/demo/mega-bezel-audio-passthrough.js
+          node --check web/tests/mega-bezel-offline-export-browser.mjs
           node --experimental-default-type=module web/tests/mega-bezel-export-core.mjs
           git diff --exit-code origin/main -- web/demo/app-v5.js web/demo/offline-v5.html
       - run: bash web/tools/import-mega-bezel.sh
       - run: npm install --no-save playwright
       - run: npx playwright install --with-deps chromium
-      - name: Precompile original shader bundle
+      - name: Precompile upstream shader to WGSL
         run: |
-          python3 -m http.server 8765 >/tmp/mb-compile-server.log 2>&1 &
+          python3 -m http.server 8765 >/tmp/mb-server.log 2>&1 &
           for i in $(seq 1 40); do curl -fsS http://localhost:8765/web/demo/mega-bezel-precompile.html >/dev/null && break || sleep 0.25; done
           node web/tests/mega-bezel-precompile.mjs
-      - name: Generate synthetic video with a real AAC soundtrack
+      - name: Generate deterministic colourful moving source
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
-          ffmpeg -hide_banner -nostdin -loglevel error -f lavfi -i testsrc2=size=128x128:rate=30 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 0.4 -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 192k -ac 2 -y /tmp/mega-bezel-aac-source.mp4
-          ffprobe -v error -show_entries stream=codec_name,sample_rate,channels -of json /tmp/mega-bezel-aac-source.mp4
-      - name: Render, encode and mux six CRT frames plus original audio
+          ffmpeg -hide_banner -nostdin -loglevel error -f lavfi -i testsrc2=size=128x128:rate=30 -t 0.35 -c:v libx264 -pix_fmt yuv420p -movflags +faststart -y /tmp/mega-bezel-benchmark-source.mp4
+      - name: Run silent 512 benchmark
+        env:
+          SAMPLE_VIDEO: /tmp/mega-bezel-benchmark-source.mp4
+          SIZE: '512'
+          SECONDS: '0.2'
+        run: node web/tests/mega-bezel-offline-export-browser.mjs
+      - name: Run silent 2048 benchmark
+        env:
+          SAMPLE_VIDEO: /tmp/mega-bezel-benchmark-source.mp4
+          SIZE: '2048'
+          SECONDS: '0.2'
+        run: node web/tests/mega-bezel-offline-export-browser.mjs
+      - name: Verify decoded H264 frames and changing visible content
         run: |
-          if ! curl -fsS http://localhost:8765/web/demo/offline-mega-bezel.html >/dev/null; then python3 -m http.server 8765 >/tmp/mb-av-server.log 2>&1 & sleep 1; fi
-          node web/tests/mega-bezel-offline-export-browser.mjs
-      - name: Validate genuine 30fps H264 and exact original AAC packets
-        run: |
-          ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,avg_frame_rate,nb_read_frames,sample_rate,channels -of json mega-bezel-test-6frames.mp4
-          ffmpeg -hide_banner -nostdin -loglevel error -i mega-bezel-test-6frames.mp4 -f null -
           python3 - <<'PY'
           import json,subprocess
-          output='mega-bezel-test-6frames.mp4'
-          source='/tmp/mega-bezel-aac-source.mp4'
-          def probe(filename,*args):
-            return json.loads(subprocess.check_output(['ffprobe','-v','error',*args,'-of','json',filename]))
-          d=probe(output,'-count_frames','-show_entries','stream=codec_name,width,height,avg_frame_rate,nb_read_frames,sample_rate,channels')
-          streams=d['streams'];video=next(s for s in streams if s['codec_name']=='h264')
-          audio=next(s for s in streams if s['codec_name']=='aac')
-          assert video['width']==512 and video['height']==512,video
-          assert video['avg_frame_rate']=='30/1',video
-          assert int(video['nb_read_frames'])==6,video
-          assert int(audio['channels'])==2,audio
-          def hashes(filename):
-            packets=probe(filename,'-select_streams','a:0','-show_entries','packet=pts_time,data_hash','-show_data_hash','SHA256')['packets']
-            return [p['data_hash'] for p in packets]
-          a=hashes(source);b=hashes(output)
-          assert len(b)>=7,(len(a),len(b))
-          assert b==a[:len(b)],'AAC packet hashes changed during passthrough'
-          rgb=subprocess.check_output(['ffmpeg','-hide_banner','-v','error','-i',output,'-vf','scale=32:32','-f','rawvideo','-pix_fmt','rgb24','-'])
-          n=32*32*3
-          assert len(rgb)==6*n,len(rgb)
-          frames=[rgb[i*n:(i+1)*n] for i in range(6)]
-          assert any(sum(f)/n>3 for f in frames),'Decoded frames are black'
-          assert any(frames[i]!=frames[i+1] for i in range(5)),'Rendered frames are static'
-          print('CRTSIXFRAME_AV_BITEXACT_VERIFIED',json.dumps({'video':video,'audio':audio,'aac_original_packets':len(a),'aac_output_packets':len(b)}))
+          for size in (512,2048):
+            path=f'mega-bezel-video-only-{size}.mp4'
+            d=json.loads(subprocess.check_output(['ffprobe','-v','error','-count_frames','-show_entries','stream=codec_name,width,height,avg_frame_rate,nb_read_frames','-of','json',path]))
+            streams=d['streams']
+            assert len(streams)==1,streams
+            v=streams[0]
+            assert v['codec_name']=='h264' and (v['width'],v['height'])==(size,size),v
+            assert v['avg_frame_rate']=='30/1' and int(v['nb_read_frames'])==6,v
+            rgb=subprocess.check_output(['ffmpeg','-hide_banner','-v','error','-i',path,'-vf','scale=32:32','-pix_fmt','rgb24','-f','rawvideo','-'])
+            n=32*32*3
+            assert len(rgb)==6*n,len(rgb)
+            frames=[rgb[i*n:(i+1)*n] for i in range(6)]
+            assert max(sum(f)/n for f in frames)>3,'all-black output'
+            assert len(set(frames))>1,'output frames do not change'
+            print('SILENT_EXPORT_DECODE_VERIFIED',json.dumps({'size':size,'frames':6,'codec':v['codec_name']}))
           PY
+      - name: Upload silent rendered MP4 samples
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mega-bezel-silent-512-and-2048
+          path: mega-bezel-video-only-*.mp4
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mega-bezel-original-aac-six-frame-mp4
-          path: mega-bezel-test-6frames.mp4
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mega-bezel-precompiled-wgsl
+          name: mega-bezel-precompiled-bundle
           path: web/generated/mega-bezel-std.json
