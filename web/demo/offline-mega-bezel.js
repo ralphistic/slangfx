@@ -26,7 +26,7 @@ function clearCompletedMP4(){
 saveButton.addEventListener('click',saveCompletedMP4);
 const ROOT=new URL('../../',location.href);
 const PRESET='shaders/upstream/bezel/Mega_Bezel/Presets/MBZ__3__STD.slangp';
-let inputURL=null,fx=null,sourceCanvas=null,sourceContext=null,preparedSize=0,preparedStyle='';
+let inputURL=null,fx=null,encodeCanvas=null,sourceCanvas=null,sourceContext=null,preparedSize=0,preparedStyle='';
 let toolchainPromise=null,busy=false,cancelRequested=false,activeWriter=null,deviceLost=null;
 const setStatus=message=>{status.textContent=message;console.info('[Mega Bezel export]',message);};
 const delay=()=>new Promise(resolve=>setTimeout(resolve,0));
@@ -103,7 +103,10 @@ async function prepare() {
    };
    // Offline rendering does not need a WebGPU canvas/swapchain. The headless
    // path is the one already verified by the 256/512/1024 GPU tests.
+   encodeCanvas=document.createElement('canvas');
+   encodeCanvas.width=encodeCanvas.height=size;
    fx=await SlangFx.create({
+     canvas:encodeCanvas,
      precompiledModules:bundle.modules,
      readFile:async path=>(await get(path)).text(),
      readImage:async path=>createImageBitmap(await (await get(path)).blob()),
@@ -129,7 +132,7 @@ async function prepare() {
    if(!pixels.some((v,i)=>i%4!==3&&v!==0))throw new Error('Shader returned a black/empty image');
    preparedSize=size;preparedStyle=reflectionSelect.value;
    const sampleScale=(size*size*4/1048576).toFixed(1);
-   setStatus('Ready: '+size+' × '+size+', 30 FPS. Each GPU readback uses '+sampleScale+' MiB.\nOriginal AAC preservation available.');
+   setStatus('Ready: '+size+' × '+size+', 30 FPS. GPU canvas encoding enabled.\nOriginal AAC preservation available.');
  }catch(error){
    console.error('[Mega Bezel shader preparation error]',error?.stack||error);
    setStatus('Preparation failed: '+(error.message||String(error)));
@@ -193,7 +196,9 @@ async function exportMP4() {
    video.pause();
    setStatus('Resetting Mega Bezel frame history…');
    // A fresh shader runtime avoids prior preview/feedback frames leaking into export.
-   tick=performance.now();await fx.rebuild();timings.rebuild+=performance.now()-tick;
+   tick=performance.now();await fx.device.queue.onSubmittedWorkDone();
+   for(const layer of fx.activeLayers){layer.runtime.frameCount=0;layer.runtime.feedbackCleared=false;}
+   timings.rebuild+=performance.now()-tick;
    if(fx.layers[0]?.error)throw new Error('Shader rebuild failed: '+fx.layers[0].error);
    await configureOriginalReflection();
    for(let i=0;i<plan.count;i++){
@@ -205,10 +210,9 @@ async function exportMP4() {
      checkAborted();
      tick=performance.now();drawCurrentFrame();timings.draw+=performance.now()-tick;
      tick=performance.now();fx.render(sourceCanvas,i/30,true);
-     const {pixels}=await fx.readPixels();timings.gpuReadback+=performance.now()-tick;
+     await fx.device.queue.onSubmittedWorkDone();timings.gpuReadback+=performance.now()-tick;
      checkAborted();tick=performance.now();
-     const frame=new VideoFrame(pixels,{
-       format:'RGBA',codedWidth:size,codedHeight:size,
+     const frame=new VideoFrame(encodeCanvas,{
        timestamp:plan.timestampUs(i),duration:plan.durationUs(i),
      });
      try{encoder.encode(frame,{keyFrame:i%60===0});}finally{frame.close();}
