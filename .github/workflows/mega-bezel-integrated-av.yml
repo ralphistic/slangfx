@@ -4,6 +4,27 @@ on:
     branches: [mega-bezel-v6-audio-profile]
   workflow_dispatch:
 jobs:
+  isolated-mp4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8765 >/tmp/mb-server.log 2>&1 &
+          for i in $(seq 1 40); do curl -fsS http://localhost:8765/web/demo/offline-mega-bezel.html >/dev/null && break || sleep 0.25; done
+          node web/tests/mega-bezel-mp4-output.mjs
+          ffprobe -v error -count_frames -show_streams -of json isolated-2048.mp4 > /tmp/isolated.json
+          python3 -c "import json; s=json.load(open('/tmp/isolated.json'))['streams']; assert len(s)==1 and s[0]['codec_name']=='h264' and s[0]['width']==2048 and s[0]['height']==2048 and s[0]['avg_frame_rate']=='30/1' and s[0]['nb_read_frames']=='6',s"
+          ffmpeg -v error -i isolated-2048.mp4 -f null -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-2048-mp4
+          path: isolated-2048.mp4
   silent-export:
     runs-on: ubuntu-latest
     strategy:
