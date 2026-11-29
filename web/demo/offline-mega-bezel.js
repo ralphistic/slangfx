@@ -2,6 +2,7 @@
  * This is deliberately isolated from app-v5.js / offline-v5.html.
  * The first prototype is VIDEO ONLY. Audio preservation is not implemented.
  */
+import {openMp4Output} from './mega-bezel-mp4-output.js';
 import {SlangFx} from '../src/index.js';
 import {makeFramePlan,containRect,getExportBitrate} from './mega-bezel-export-core.js';
 import {copyOriginalAacIntoRenderedMp4,validateOriginalAudio} from './mega-bezel-audio-passthrough.js';
@@ -101,8 +102,7 @@ async function prepare() {
      if(!r.ok)throw new Error('Cannot load shader file '+path+' (HTTP '+r.status+')');
      return r;
    };
-   // Offline rendering does not need a WebGPU canvas/swapchain. The headless
-   // path is the one already verified by the 256/512/1024 GPU tests.
+   // Dedicated GPU canvas for direct VideoFrame capture; preview remains 2D.
    encodeCanvas=document.createElement('canvas');
    encodeCanvas.width=encodeCanvas.height=size;
    fx=await SlangFx.create({
@@ -131,7 +131,6 @@ async function prepare() {
    preview.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0);
    if(!pixels.some((v,i)=>i%4!==3&&v!==0))throw new Error('Shader returned a black/empty image');
    preparedSize=size;preparedStyle=reflectionSelect.value;
-   const sampleScale=(size*size*4/1048576).toFixed(1);
    setStatus('Ready: '+size+' × '+size+', 30 FPS. GPU canvas encoding enabled.\nOriginal AAC preservation available.');
  }catch(error){
    console.error('[Mega Bezel shader preparation error]',error?.stack||error);
@@ -176,18 +175,11 @@ async function exportMP4() {
    progress.max=plan.count;
    setStatus('Checking H.264 encoder and disk-backed output…');
    const config=await chooseEncoding(size);
-   const {Muxer,StreamTarget}=await import('https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/+esm');
-   opfs=await navigator.storage.getDirectory();
    filename='mega-bezel-'+Date.now()+'.mp4';
-   handle=await opfs.getFileHandle(filename,{create:true});
-   if(!handle.createWritable)throw new Error('Disk-backed writer is unavailable');
-   writer=await handle.createWritable();
+   const output=await openMp4Output(size,filename);
+   ({root:opfs,handle,writer}=output);
    activeWriter=writer;
-   const target=new StreamTarget({chunked:true,chunkSize:1024*1024,onData(data,position){
-      const bytes=data.slice();
-      writeQueue=writeQueue.then(()=>writer.write({type:'write',position,data:bytes})).catch(e=>{failure=e;});
-   }});
-   const muxer=new Muxer({target,video:{codec:'avc',width:size,height:size,frameRate:30},fastStart:false});
+   const {muxer}=output;
    encoder=new VideoEncoder({
      output(chunk,meta){try{muxer.addVideoChunk(chunk,meta);encodedCount++;}catch(e){failure=e;}},
      error(error){failure=error;},
@@ -195,7 +187,7 @@ async function exportMP4() {
    encoder.configure(config);
    video.pause();
    setStatus('Resetting Mega Bezel frame history…');
-   // A fresh shader runtime avoids prior preview/feedback frames leaking into export.
+   // Reset frame counters and feedback clear flags without rebuilding pipelines.
    tick=performance.now();await fx.device.queue.onSubmittedWorkDone();
    for(const layer of fx.activeLayers){layer.runtime.frameCount=0;layer.runtime.feedbackCleared=false;}
    timings.rebuild+=performance.now()-tick;
@@ -217,7 +209,7 @@ async function exportMP4() {
      });
      try{encoder.encode(frame,{keyFrame:i%60===0});}finally{frame.close();}
      if(encoder.encodeQueueSize>3)await encoder.flush();
-     timings.encode+=performance.now()-tick;tick=performance.now();await writeQueue;timings.write+=performance.now()-tick;
+     timings.encode+=performance.now()-tick;tick=performance.now();await output.drain();timings.write+=performance.now()-tick;
      if(failure)throw failure;
      completed=i+1;
      progress.value=completed;
@@ -228,15 +220,9 @@ async function exportMP4() {
    tick=performance.now();await encoder.flush();timings.flush+=performance.now()-tick;
    if(failure)throw failure;
    if(encodedCount!==plan.count)throw new Error('Encoded frame count mismatch '+encodedCount+' / '+plan.count);
-   muxer.finalize();
-   await writeQueue;
-   if(failure)throw failure;
-   await writer.close();
+   setStatus('Finalizing disk-backed MP4…');
+   let file=await output.finish();
    writer=null;activeWriter=null;
-   let file;
-   try{file=await handle.getFile();}catch(error){
-     throw new Error('OPFS output lookup failed ('+error.name+'): '+error.message+'; writer is closed and handle name='+filename);
-   }
    if(file.size<1024)throw new Error('The rendered MP4 is unexpectedly small');
    let soundLabel='VIDEO_ONLY';
    if(preserveAudio){
