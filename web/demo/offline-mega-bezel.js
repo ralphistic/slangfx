@@ -229,7 +229,10 @@ async function exportMP4() {
    if(failure)throw failure;
    await writer.close();
    writer=null;activeWriter=null;
-   let file=await handle.getFile();
+   let file;
+   try{file=await handle.getFile();}catch(error){
+     throw new Error('OPFS output lookup failed ('+error.name+'): '+error.message+'; writer is closed and handle name='+filename);
+   }
    if(file.size<1024)throw new Error('The rendered MP4 is unexpectedly small');
    let soundLabel='VIDEO_ONLY';
    if(preserveAudio){
@@ -264,6 +267,7 @@ async function exportMP4() {
    saveCompletedMP4();
    setStatus('MP4 finished: '+encodedCount+' frames, '+size+' × '+size+', 30 FPS ('+(file.size/1048576).toFixed(1)+' MiB).\n'+(preserveAudio?'Original AAC soundtrack copied without recompression.':'VIDEO ONLY — no soundtrack.')+' Tap Save finished MP4 if the download does not begin.\n'+Object.entries(timings).map(([k,v])=>k+' '+(v/1000).toFixed(2)+'s').join(', '));
  }catch(error){
+   console.error('MEGA_BEZEL_EXPORT_EXCEPTION',error?.stack||error);
    setStatus('Export stopped after '+completed+' frames: '+(error.message||String(error)));
  }finally{
    if(encoder&&encoder.state!=='closed')encoder.close();
