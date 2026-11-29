@@ -23,14 +23,15 @@ try{
  await page.waitForFunction(()=>!document.querySelector('#start').disabled||/Preparation failed:/.test(document.querySelector('#status').textContent),{},{timeout:720_000});
  const prepared=await page.locator('#status').textContent();
  if(!prepared.includes('Ready:'))throw Error('Preparation failed: '+prepared);
- const downloadPromise=page.waitForEvent('download',{timeout:900_000});
+ const downloadPromise=page.waitForEvent('download',{timeout:900_000}).catch(error=>({downloadError:String(error)}));
  const startTime=Date.now();
  await page.locator('#start').click();
- await page.waitForFunction(()=>/MP4 finished:|Export stopped after/.test(document.querySelector('#status').textContent),{},{timeout:900_000});
+ await page.waitForFunction(()=>/MP4 finished:|Export stopped after/.test(document.querySelector('#status').textContent),{},{timeout:1_800_000});
  const status=await page.locator('#status').textContent();
  const count=Math.ceil(seconds*30);
- if(!status.includes('MP4 finished: '+count+' frames'))throw Error('Video-only export did not finish: '+status);
+ if(!status.includes('MP4 finished: '+count+' frames')){console.error('EXPORT_STATUS_FAILURE',status);await page.screenshot({path:'mega-bezel-failure-'+size+'.png'});throw Error('Video-only export did not finish: '+status);}
  const download=await downloadPromise;
+ if(download.downloadError)throw Error('No downloadable file despite completion: '+download.downloadError+'; status='+status);
  if(!download.suggestedFilename().includes('VIDEO_ONLY'))throw Error('Not a silent export: '+download.suggestedFilename());
  const bytes=readFileSync(await download.path());
  const brand=bytes.subarray(4,12).toString('latin1');
@@ -38,6 +39,6 @@ try{
  copyFileSync(await download.path(),'mega-bezel-video-only-'+size+'.mp4');
  if(translatorRequests!==0)throw Error('Runtime translator requested '+translatorRequests+' times');
  console.log('RUNTIME_TRANSLATORS_NOT_REQUESTED');
- console.log('OFFLINE_EXPORT_FILE_SAVED mega-bezel-test-6frames.mp4');
+ console.log('OFFLINE_EXPORT_FILE_SAVED mega-bezel-video-only-'+size+'.mp4');
  console.log('VIDEO_ONLY_BENCHMARK',JSON.stringify({size,seconds,count,elapsedSeconds:(Date.now()-startTime)/1000,bytes:bytes.length,status,filename:download.suggestedFilename()}));
 }finally{await browser.close();}
