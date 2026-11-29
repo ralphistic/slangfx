@@ -6,6 +6,10 @@ on:
 jobs:
   silent-export:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [512, 2048]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -32,23 +36,17 @@ jobs:
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
           ffmpeg -hide_banner -nostdin -loglevel error -f lavfi -i testsrc2=size=128x128:rate=30 -t 0.35 -c:v libx264 -pix_fmt yuv420p -movflags +faststart -y /tmp/mega-bezel-benchmark-source.mp4
-      - name: Run silent 512 benchmark
+      - name: Run silent benchmark
         env:
           SAMPLE_VIDEO: /tmp/mega-bezel-benchmark-source.mp4
-          SIZE: '512'
-          SECONDS: '0.2'
-        run: node web/tests/mega-bezel-offline-export-browser.mjs
-      - name: Run silent 2048 benchmark
-        env:
-          SAMPLE_VIDEO: /tmp/mega-bezel-benchmark-source.mp4
-          SIZE: '2048'
+          SIZE: '${{ matrix.size }}'
           SECONDS: '0.2'
         run: node web/tests/mega-bezel-offline-export-browser.mjs
       - name: Verify decoded H264 frames and changing visible content
         run: |
           python3 - <<'PY'
           import json,subprocess
-          for size in (512,2048):
+          for size in (${{ matrix.size }},):
             path=f'mega-bezel-video-only-{size}.mp4'
             d=json.loads(subprocess.check_output(['ffprobe','-v','error','-count_frames','-show_entries','stream=codec_name,width,height,avg_frame_rate,nb_read_frames','-of','json',path]))
             streams=d['streams']
@@ -68,17 +66,17 @@ jobs:
         uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: mega-bezel-export-failure-screenshots
+          name: mega-bezel-export-failure-${{ matrix.size }}
           path: mega-bezel-failure-*.png
           if-no-files-found: ignore
       - name: Upload silent rendered MP4 samples
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mega-bezel-silent-512-and-2048
+          name: mega-bezel-silent-${{ matrix.size }}
           path: mega-bezel-video-only-*.mp4
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mega-bezel-precompiled-bundle
+          name: mega-bezel-precompiled-bundle-${{ matrix.size }}
           path: web/generated/mega-bezel-std.json
