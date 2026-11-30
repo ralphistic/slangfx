@@ -105,6 +105,8 @@ async function prepare() {
    // Dedicated GPU canvas for direct VideoFrame capture; preview remains 2D.
    encodeCanvas=document.createElement('canvas');
    encodeCanvas.width=encodeCanvas.height=size;
+   globalThis.__slangfxMegaDebug=true;
+   console.info('MEGA_BEZEL_PREP_STAGE','create-device');
    fx=await SlangFx.create({
      canvas:encodeCanvas,
      precompiledModules:bundle.modules,
@@ -115,18 +117,24 @@ async function prepare() {
    const max=fx.device.limits.maxTextureDimension2D;
    if(max<size)throw new Error('This GPU supports at most '+max+'px textures; '+size+'px requested');
    setStatus('Preparing 30 precompiled official STD shader passes at '+size+' × '+size+'…');
+   console.info('MEGA_BEZEL_PREP_STAGE','source-size');
    await fx.setSourceSize(size,size);
+   console.info('MEGA_BEZEL_PREP_STAGE','add-layer');
    await fx.addLayer(PRESET);
    if(fx.layers[0]?.error||!fx.activeLayers.length)
      throw new Error('Shader failed: '+(fx.layers[0]?.error||'No active layer'));
+   console.info('MEGA_BEZEL_PREP_STAGE','configure-reflection');
    await configureOriginalReflection();
    checkAborted();
    video.pause();
    await seekTo(Math.min(0.5/30,Math.max(0,video.duration-0.000001)));
    drawCurrentFrame();
+   console.info('MEGA_BEZEL_PREP_STAGE','first-render');
    fx.render(sourceCanvas,0,true);
+   console.info('MEGA_BEZEL_PREP_STAGE','queue-wait');
    await fx.device.queue.onSubmittedWorkDone();
    checkAborted();
+   console.info('MEGA_BEZEL_PREP_STAGE','readback');
    const {pixels,width,height}=await fx.readPixels();
    preview.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0);
    if(!pixels.some((v,i)=>i%4!==3&&v!==0))throw new Error('Shader returned a black/empty image');
