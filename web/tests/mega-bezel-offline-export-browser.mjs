@@ -22,14 +22,11 @@ try{
  page.on('pageerror',e=>console.error('Browser exception',e.stack));
  await page.goto('http://localhost:8765/web/demo/offline-mega-bezel.html?probe=1');
  await page.locator('#file').setInputFiles(sample);
- await page.waitForFunction(()=>!document.querySelector('#prepare').disabled,{},{timeout:30_000});
+ await page.waitForFunction(()=>!document.querySelector('#start').disabled,{},{timeout:30_000});
  await page.locator('#size').selectOption(String(size));
  await page.locator('#audio-mode').selectOption('video-only');
  await page.locator('#seconds').fill(String(seconds));
- await page.locator('#prepare').click();
- await page.waitForFunction(()=>!document.querySelector('#start').disabled||/Preparation failed:/.test(document.querySelector('#status').textContent),{},{timeout:720_000});
- const prepared=await page.locator('#status').textContent();
- if(!prepared.includes('Ready:')){await page.screenshot({path:'mega-bezel-failure-'+size+'.png'}).catch(()=>{});throw Error('Preparation failed: '+prepared);}
+ if(await page.locator('#prepare').count())throw Error('Manual preparation button must not exist');
  const downloadPromise=page.waitForEvent('download',{timeout:900_000}).catch(error=>({downloadError:String(error)}));
  const startTime=Date.now();
  await page.locator('#start').click();

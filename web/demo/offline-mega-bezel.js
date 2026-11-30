@@ -10,7 +10,7 @@ import {copyOriginalAacIntoRenderedMp4,validateOriginalAudio} from './mega-bezel
 const el = id => document.getElementById(id);
 const video=el('video'),preview=el('preview'),fileInput=el('file');
 const status=el('status'),progress=el('progress');
-const prepareButton=el('prepare'),startButton=el('start'),cancelButton=el('cancel');
+const startButton=el('start'),cancelButton=el('cancel');
 const sizeSelect=el('size'),secondsInput=el('seconds'),reflectionSelect=el('reflection');
 const audioSelect=el('audio-mode'),saveButton=el('save-file');
 let completedDownloadURL=null,completedDownloadName=null;
@@ -54,8 +54,7 @@ const setStatus=message=>{status.textContent=message;console.info('[Mega Bezel e
 const delay=()=>new Promise(resolve=>setTimeout(resolve,0));
 function updateButtons() {
  const hasVideo=Number.isFinite(video.duration)&&video.duration>0&&video.videoWidth>0;
- prepareButton.disabled=busy||!hasVideo;
- startButton.disabled=busy||!hasVideo||!fx||preparedSize!==Number(sizeSelect.value)||preparedStyle!==reflectionSelect.value;
+ startButton.disabled=busy||!hasVideo;
  cancelButton.disabled=!busy;
  saveButton.disabled=!completedDownloadURL;
 }
@@ -103,9 +102,7 @@ async function configureOriginalReflection() {
    throw new Error('Missing original upstream Mega Bezel parameter '+key);
 }
 async function prepare() {
- if(busy)return;
- busy=true;cancelRequested=false;deviceLost=null;updateButtons();
- await holdScreenAwake();
+ deviceLost=null;
  const oldTime=video.currentTime;
  try {
    if(!navigator.gpu)throw new Error('This browser does not expose WebGPU. Try an iOS/browser version that supports it.');
@@ -267,11 +264,10 @@ async function prepare() {
    setStatus('Ready: '+size+' × '+size+', 30 FPS. '+(renderBackend==='gpu-canvas'?'Direct GPU encoding.':'Compatibility readback is slower on this browser.')+'\nOriginal AAC preservation available.');
  }catch(error){
    console.error('[Mega Bezel shader preparation error]',error?.stack||error);
-   setStatus('Preparation failed: '+(error.message||String(error)));
    await clearEngine();
+   throw error;
  }finally {
    try{await seekTo(Math.min(oldTime,video.duration-0.000001));}catch{}
-   busy=false;await releaseScreenAwake();updateButtons();
  }
 }
 async function chooseEncoding(size) {
@@ -284,7 +280,7 @@ async function chooseEncoding(size) {
  throw new Error('H.264 encoding at '+size+' × '+size+' is not supported on this device');
 }
 async function exportMP4() {
- if(busy||!fx||!Number.isFinite(video.duration))return;
+ if(busy||!Number.isFinite(video.duration)||video.duration<=0)return;
  busy=true;cancelRequested=false;clearCompletedMP4();updateButtons();
  await holdScreenAwake();
  progress.value=0;
@@ -296,8 +292,11 @@ async function exportMP4() {
      throw new Error('Browser does not support the WebCodecs video encoder');
    if(!navigator.storage?.getDirectory)
      throw new Error('Browser does not support disk-backed OPFS exports');
-   if(preparedSize!==Number(sizeSelect.value)||preparedStyle!==reflectionSelect.value)
-     throw new Error('Shader settings changed; prepare the shader again');
+   if(!fx||preparedSize!==Number(sizeSelect.value)||preparedStyle!==reflectionSelect.value){
+     setStatus('Preparing original Mega Bezel STD shader automatically…');
+     await prepare();
+     checkAborted();
+   }
    const plan=makeFramePlan(video.duration,Number(secondsInput.value),30);
    const size=preparedSize;
    const preserveAudio=audioSelect.value==='preserve';
@@ -426,14 +425,13 @@ fileInput.addEventListener('change',async()=>{
      video.onerror=()=>reject(new Error('Could not decode/open the supplied video'));
    });
    if(!Number.isFinite(video.duration)||video.duration<=0)throw new Error('This video has no finite timeline');
-   setStatus(file.name+': '+video.videoWidth+' × '+video.videoHeight+', '+video.duration.toFixed(2)+' seconds. Ready to prepare CRT.');
+   setStatus(file.name+': '+video.videoWidth+' × '+video.videoHeight+', '+video.duration.toFixed(2)+' seconds. Ready to export MP4.');
  }catch(error){setStatus(error.message||String(error));}
  updateButtons();
 });
 sizeSelect.addEventListener('change',updateButtons);
 reflectionSelect.addEventListener('change',updateButtons);
 audioSelect.addEventListener('change',updateButtons);
-prepareButton.addEventListener('click',prepare);
 startButton.addEventListener('click',exportMP4);
 cancelButton.addEventListener('click',()=>{cancelRequested=true;setStatus('Cancelling after current GPU/encoding operation…');});
 updateButtons();
