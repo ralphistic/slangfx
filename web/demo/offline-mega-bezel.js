@@ -29,6 +29,7 @@ const ROOT=new URL('../../',location.href);
 const PRESET='shaders/upstream/bezel/Mega_Bezel/Presets/MBZ__3__STD.slangp';
 let inputURL=null,fx=null,encodeCanvas=null,sourceCanvas=null,sourceContext=null,preparedSize=0,preparedStyle='';
 let toolchainPromise=null,busy=false,cancelRequested=false,activeWriter=null,deviceLost=null;
+let renderBackend='gpu-canvas';
 const setStatus=message=>{status.textContent=message;console.info('[Mega Bezel export]',message);};
 const delay=()=>new Promise(resolve=>setTimeout(resolve,0));
 function updateButtons() {
@@ -103,46 +104,85 @@ async function prepare() {
      if(!r.ok)throw new Error('Cannot load shader file '+path+' (HTTP '+r.status+')');
      return r;
    };
-   // Keep the GPU presentation canvas attached to the document for its lifetime.
-   encodeCanvas=document.createElement('canvas');
-   encodeCanvas.width=encodeCanvas.height=size;
-   encodeCanvas.style.cssText='position:fixed;left:-10000px;top:0;pointer-events:none';
-   document.body.appendChild(encodeCanvas);
-   globalThis.__slangfxMegaDebug=true;
-   console.info('MEGA_BEZEL_PREP_STAGE','create-device');
-   fx=await SlangFx.create({
-     canvas:encodeCanvas,
-     precompiledModules:bundle.modules,
-     readFile:async path=>(await get(path)).text(),
-     readImage:async path=>createImageBitmap(await (await get(path)).blob()),
-   });
-   fx.device.lost.then(info=>{deviceLost=info.message||info.reason||'unknown reason';console.error('[Mega Bezel lost GPU device]',deviceLost);}).catch(error=>console.error('[Mega Bezel lost GPU promise]',error));
-   const max=fx.device.limits.maxTextureDimension2D;
-   if(max<size)throw new Error('This GPU supports at most '+max+'px textures; '+size+'px requested');
-   setStatus('Preparing 30 precompiled official STD shader passes at '+size+' × '+size+'…');
-   console.info('MEGA_BEZEL_PREP_STAGE','source-size');
-   await fx.setSourceSize(size,size);
-   console.info('MEGA_BEZEL_PREP_STAGE','add-layer');
-   await fx.addLayer(PRESET);
-   if(fx.layers[0]?.error||!fx.activeLayers.length)
-     throw new Error('Shader failed: '+(fx.layers[0]?.error||'No active layer'));
-   console.info('MEGA_BEZEL_PREP_STAGE','configure-reflection');
-   await configureOriginalReflection();
-   checkAborted();
-   video.pause();
-   await seekTo(Math.min(0.5/30,Math.max(0,video.duration-0.000001)));
-   drawCurrentFrame();
-   console.info('MEGA_BEZEL_PREP_STAGE','first-render');
-   fx.render(sourceCanvas,0,true);
-   console.info('MEGA_BEZEL_PREP_STAGE','queue-wait');
-   await fx.device.queue.onSubmittedWorkDone();
-   checkAborted();
-   console.info('MEGA_BEZEL_PREP_STAGE','readback');
-   const {pixels,width,height}=await fx.readPixels();
+   // Preserve the zero-readback GPU -> canvas -> VideoFrame path whenever
+   // presentation is supported. SwiftShader CI may destroy the canvas device;
+   // use original headless STD rendering only for such unsupported backends.
+   const createAndRender=async backend=>{
+     await clearEngine();
+     deviceLost=null;
+     encodeCanvas=document.createElement('canvas');
+     encodeCanvas.width=encodeCanvas.height=size;
+     if(backend==='gpu-canvas'){
+       encodeCanvas.style.cssText='position:fixed;left:-10000px;top:0;pointer-events:none';
+       document.body.appendChild(encodeCanvas);
+     }
+     globalThis.__slangfxMegaDebug=true;
+     console.info('MEGA_BEZEL_PREP_STAGE','create-device',backend);
+     fx=await SlangFx.create({
+       canvas:backend==='gpu-canvas'?encodeCanvas:null,
+       precompiledModules:bundle.modules,
+       readFile:async path=>(await get(path)).text(),
+       readImage:async path=>createImageBitmap(await (await get(path)).blob()),
+     });
+     const engine=fx;
+     engine.device.lost.then(info=>{
+       if(fx!==engine)return;
+       deviceLost=info.message||info.reason||'unknown reason';
+       console.error('[Mega Bezel lost GPU device]',deviceLost);
+     }).catch(error=>console.error('[Mega Bezel lost GPU promise]',error));
+     const max=fx.device.limits.maxTextureDimension2D;
+     if(max<size)throw new Error('This GPU supports at most '+max+'px textures; '+size+'px requested');
+     if(backend==='gpu-canvas'){
+       console.info('MEGA_BEZEL_PREP_STAGE','canvas-preflight');
+       const encoder=fx.device.createCommandEncoder();
+       const pass=encoder.beginRenderPass({colorAttachments:[{
+         view:fx.ctx.getCurrentTexture().createView(),
+         loadOp:'clear',storeOp:'store',clearValue:{r:0,g:0,b:0,a:1}
+       }]});
+       pass.end();
+       fx.device.queue.submit([encoder.finish()]);
+       await fx.device.queue.onSubmittedWorkDone();
+       checkAborted();
+       console.info('MEGA_BEZEL_CANVAS_PREFLIGHT_OK');
+     }
+     setStatus('Preparing 30 precompiled official STD shader passes at '+size+' × '+size+'…');
+     console.info('MEGA_BEZEL_PREP_STAGE','source-size');
+     await fx.setSourceSize(size,size);
+     console.info('MEGA_BEZEL_PREP_STAGE','add-layer');
+     await fx.addLayer(PRESET);
+     if(fx.layers[0]?.error||!fx.activeLayers.length)
+       throw new Error('Shader failed: '+(fx.layers[0]?.error||'No active layer'));
+     console.info('MEGA_BEZEL_PREP_STAGE','configure-reflection');
+     await configureOriginalReflection();
+     checkAborted();
+     video.pause();
+     await seekTo(Math.min(0.5/30,Math.max(0,video.duration-0.000001)));
+     drawCurrentFrame();
+     console.info('MEGA_BEZEL_PREP_STAGE','first-render');
+     fx.render(sourceCanvas,0,true);
+     console.info('MEGA_BEZEL_PREP_STAGE','queue-wait');
+     await fx.device.queue.onSubmittedWorkDone();
+     checkAborted();
+     console.info('MEGA_BEZEL_PREP_STAGE','readback');
+     return fx.readPixels();
+   };
+   let result;
+   try{
+     result=await createAndRender('gpu-canvas');
+     renderBackend='gpu-canvas';
+   }catch(error){
+     const lost=Boolean(deviceLost)||
+       /valid external Instance reference|Device was destroyed|GPU device lost|GPUDevice.*lost|device is lost/i.test(String(error?.message||error));
+     if(!lost||cancelRequested)throw error;
+     console.warn('MEGA_BEZEL_GPU_CANVAS_UNAVAILABLE',String(error),'recovering on new headless GPU device');
+     result=await createAndRender('headless-readback');
+     renderBackend='headless-readback';
+   }
+   const {pixels,width,height}=result;
    preview.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0);
    if(!pixels.some((v,i)=>i%4!==3&&v!==0))throw new Error('Shader returned a black/empty image');
    preparedSize=size;preparedStyle=reflectionSelect.value;
-   setStatus('Ready: '+size+' × '+size+', 30 FPS. GPU canvas encoding enabled.\nOriginal AAC preservation available.');
+   setStatus('Ready: '+size+' × '+size+', 30 FPS. '+(renderBackend==='gpu-canvas'?'Direct GPU encoding.':'Compatibility readback is slower on this browser.')+'\nOriginal AAC preservation available.');
  }catch(error){
    console.error('[Mega Bezel shader preparation error]',error?.stack||error);
    setStatus('Preparation failed: '+(error.message||String(error)));
@@ -215,6 +255,10 @@ async function exportMP4() {
      tick=performance.now();fx.render(sourceCanvas,i/30,true);
      await fx.device.queue.onSubmittedWorkDone();timings.gpuReadback+=performance.now()-tick;
      checkAborted();tick=performance.now();
+     if(renderBackend==='headless-readback'){
+       const {pixels,width,height}=await fx.readPixels();
+       encodeCanvas.getContext('2d',{alpha:false}).putImageData(new ImageData(pixels,width,height),0,0);
+     }
      const frame=new VideoFrame(encodeCanvas,{
        timestamp:plan.timestampUs(i),duration:plan.durationUs(i),
      });
