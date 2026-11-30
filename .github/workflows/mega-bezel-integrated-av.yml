@@ -90,6 +90,11 @@ jobs:
             frames=[rgb[i*n:(i+1)*n] for i in range(expected)]
             assert max(sum(f)/n for f in frames)>3,'all-black output'
             assert len(set(frames))>1,'output frames do not change'
+            # A dark bezel alone must not count as a successful CRT video.
+            # The synthetic source has strong coloured bars in the aperture.
+            center=[tuple(frames[0][3*(y*32+x):3*(y*32+x)+3]) for y in range(8,24) for x in range(8,24)]
+            chroma=sum(max(p)-min(p) for p in center)/len(center)
+            assert chroma>12,f'central video colours missing (chroma={chroma:.2f})'
             print('SILENT_EXPORT_DECODE_VERIFIED',json.dumps({'size':size,'frames':expected,'codec':v['codec_name']}))
           PY
       - name: Upload failure screenshots

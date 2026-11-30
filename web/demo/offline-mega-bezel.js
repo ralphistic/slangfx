@@ -166,17 +166,31 @@ async function prepare() {
      console.info('MEGA_BEZEL_PREP_STAGE','readback');
      return fx.readPixels();
    };
+   // On Chromium SwiftShader, an attempted canvas swapchain can destroy the
+   // native instance and poison subsequent external source uploads. Select
+   // headless before attempting presentation on known software adapters.
+   const adapterInfo=await navigator.gpu.requestAdapter({powerPreference:'high-performance'})
+     .then(a=>a?.info).catch(()=>null);
+   const softwareGpu=/swiftshader|llvmpipe|software/i.test([
+     adapterInfo?.vendor,adapterInfo?.architecture,adapterInfo?.device,adapterInfo?.description
+   ].join(' '));
    let result;
-   try{
-     result=await createAndRender('gpu-canvas');
-     renderBackend='gpu-canvas';
-   }catch(error){
-     const lost=Boolean(deviceLost)||
-       /valid external Instance reference|Device was destroyed|GPU device lost|GPUDevice.*lost|device is lost/i.test(String(error?.message||error));
-     if(!lost||cancelRequested)throw error;
-     console.warn('MEGA_BEZEL_GPU_CANVAS_UNAVAILABLE',String(error),'recovering on new headless GPU device');
+   if(softwareGpu){
+     console.info('MEGA_BEZEL_SOFTWARE_GPU_HEADLESS',JSON.stringify(adapterInfo));
      result=await createAndRender('headless-readback');
      renderBackend='headless-readback';
+   }else{
+     try{
+       result=await createAndRender('gpu-canvas');
+       renderBackend='gpu-canvas';
+     }catch(error){
+       const lost=Boolean(deviceLost)||
+         /valid external Instance reference|Device was destroyed|GPU device lost|GPUDevice.*lost|device is lost/i.test(String(error?.message||error));
+       if(!lost||cancelRequested)throw error;
+       console.warn('MEGA_BEZEL_GPU_CANVAS_UNAVAILABLE',String(error),'recovering on new headless GPU device');
+       result=await createAndRender('headless-readback');
+       renderBackend='headless-readback';
+     }
    }
    const {pixels,width,height}=result;
    preview.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0);
