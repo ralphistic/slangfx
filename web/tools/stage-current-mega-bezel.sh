@@ -2,9 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # The new preview is isolated. Production v5 and the pinned old preview stay untouched.
-revision=b9c7f9409a1e58be60e82d2a3e3eaeea73b38727
-shader_revision=752a1c09f78d48e1acb2c45119f56725c0898d6e
-bundle_run=46332334629
+revision=6d0e909fa7eb67887405a29f767078f162b6bf80
+shader_revision=6d0e909fa7eb67887405a29f767078f162b6bf80
+bundle_run=46334818719
 run_status="$(gh api repos/ralphistic/slangfx/actions/runs/$bundle_run)"
 test "$(jq -r .head_sha <<<"$run_status")" = "$shader_revision"
 test "$(jq -r .conclusion <<<"$run_status")" = success
