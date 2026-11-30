@@ -11,7 +11,8 @@ try{
  const page=await browser.newPage({acceptDownloads:true});
  let translatorRequests=0;
  await page.route(/\/vendor\/(?:glslang|twgsl)[^/]*$/,route=>{translatorRequests++;return route.abort()});
- page.on('console',msg=>{if(/Mega Bezel export|slangfx:|Error/.test(msg.text()))console.log(msg.type(),msg.text())});
+ page.on('console',msg=>{if(/Mega Bezel|MEGA_BEZEL|slangfx:|Error/.test(msg.text()))console.log(msg.type(),msg.text())});
+ page.on('crash',()=>console.error('MEGA_BEZEL_PAGE_CRASH'));
  page.on('pageerror',e=>console.error('Browser exception',e.stack));
  await page.goto('http://localhost:8765/web/demo/offline-mega-bezel.html');
  await page.locator('#file').setInputFiles(sample);
@@ -22,7 +23,7 @@ try{
  await page.locator('#prepare').click();
  await page.waitForFunction(()=>!document.querySelector('#start').disabled||/Preparation failed:/.test(document.querySelector('#status').textContent),{},{timeout:720_000});
  const prepared=await page.locator('#status').textContent();
- if(!prepared.includes('Ready:'))throw Error('Preparation failed: '+prepared);
+ if(!prepared.includes('Ready:')){await page.screenshot({path:'mega-bezel-failure-'+size+'.png'}).catch(()=>{});throw Error('Preparation failed: '+prepared);}
  const downloadPromise=page.waitForEvent('download',{timeout:900_000}).catch(error=>({downloadError:String(error)}));
  const startTime=Date.now();
  await page.locator('#start').click();
