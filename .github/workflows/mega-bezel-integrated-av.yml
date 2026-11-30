@@ -1,4 +1,7 @@
 name: Mega Bezel silent export benchmarks
+permissions:
+  contents: read
+  actions: read
 on:
   push:
     branches: [mega-bezel-v6-audio-profile]
@@ -51,11 +54,21 @@ jobs:
       - run: bash web/tools/import-mega-bezel.sh
       - run: npm install --no-save playwright
       - run: npx playwright install --with-deps chromium
-      - name: Precompile upstream shader to WGSL
+      - name: Load pinned precompiled STD WGSL bundle (reuse unchanged shader sources)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -m http.server 8765 >/tmp/mb-server.log 2>&1 &
-          curl --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 -fsS http://localhost:8765/web/demo/mega-bezel-precompile.html >/dev/null
-          node web/tests/mega-bezel-precompile.mjs
+          mkdir -p web/generated
+          if git diff --quiet 752a1c09f78d48e1acb2c45119f56725c0898d6e HEAD -- web/src web/tests/mega-bezel-precompile.mjs web/tools/import-mega-bezel.sh &&
+             gh run download 46332334629 --repo ralphistic/slangfx --name mega-bezel-precompiled-bundle-2048 --dir web/generated; then
+            echo "MEGA_BEZEL_REUSED_VERIFIED_SHADER_BUNDLE"
+          else
+            echo "Shader source changed or cached artifact unavailable; compiling matching WGSL locally"
+            python3 -m http.server 8765 >/tmp/mb-server.log 2>&1 &
+            curl --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 -fsS http://localhost:8765/web/demo/mega-bezel-precompile.html >/dev/null
+            node web/tests/mega-bezel-precompile.mjs
+          fi
+          node -e 'const b=require("./web/generated/mega-bezel-std.json");if(b.version!==1||!b.preset.endsWith("MBZ__3__STD.slangp")||Object.keys(b.modules).length<30)process.exit(1)'
       - name: Generate deterministic colourful moving source
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
