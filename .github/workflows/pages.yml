@@ -62,6 +62,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash web/tools/stage-mega-bezel-preview.sh
 
+      - name: Stage updated isolated iPhone Mega Bezel exporter
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash web/tools/stage-current-mega-bezel.sh
+
       - uses: actions/upload-pages-artifact@v3
 
   deploy:
