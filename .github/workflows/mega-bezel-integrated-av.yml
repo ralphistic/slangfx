@@ -77,7 +77,7 @@ jobs:
         env:
           SAMPLE_VIDEO: /tmp/mega-bezel-benchmark-source.mp4
           SIZE: '${{ matrix.size }}'
-          SECONDS: "${{ matrix.size == 2048 && '0.067' || '0.2' }}"
+          SECONDS: "${{ matrix.size == 2048 && '0.1' || '0.2' }}"
           MEGA_BEZEL_HEADED: '1'
         run: |
           if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xauth libvulkan1 mesa-vulkan-drivers; fi
