@@ -193,6 +193,53 @@ async function prepare() {
      }
    }
    const {pixels,width,height}=result;
+   if(new URLSearchParams(location.search).has('probe')){
+     const positions=[[0.25,0.25],[0.5,0.5],[0.75,0.75]];
+     const stages=[0,4,5,18,23,25,28,29];
+     const sampled=[];
+     const encoder=fx.device.createCommandEncoder();
+     const outBuffer=fx.device.createBuffer({
+       size:stages.length*positions.length*256,
+       usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ,
+     });
+     const runtime=fx.layers[0].runtime;
+     for(const [si,stage] of stages.entries()){
+       const pass=runtime.passes[stage];
+       for(const [pi,[u,v]] of positions.entries()){
+         encoder.copyTextureToBuffer(
+           {texture:pass.outTex,origin:{x:Math.floor((pass.outW-1)*u),y:Math.floor((pass.outH-1)*v),z:0}},
+           {buffer:outBuffer,offset:(si*positions.length+pi)*256,bytesPerRow:256},
+           [1,1,1]);
+       }
+     }
+     fx.device.queue.submit([encoder.finish()]);
+     await outBuffer.mapAsync(GPUMapMode.READ);
+     const view=new DataView(outBuffer.getMappedRange());
+     const decodeHalf=x=>{
+       const s=(x&0x8000)?-1:1,e=(x>>10)&31,f=x&1023;
+       return s*(e===0?2**-14*(f/1024):e===31?(f?NaN:Infinity):2**(e-15)*(1+f/1024));
+     };
+     for(const [si,stage] of stages.entries()){
+       const pass=runtime.passes[stage],values=[];
+       for(let pi=0;pi<positions.length;pi++){
+         const off=(si*positions.length+pi)*256;
+         values.push(pass.format==='rgba16float'
+           ? [0,2,4].map(n=>Number(decodeHalf(view.getUint16(off+n,true)).toFixed(3)))
+           : [0,1,2].map(n=>view.getUint8(off+n)));
+       }
+       sampled.push({stage,format:pass.format,size:pass.outW+'x'+pass.outH,values});
+     }
+     outBuffer.unmap();outBuffer.destroy();
+     const source=positions.map(([u,v])=>{
+       const rgba=sourceContext.getImageData(Math.floor((size-1)*u),Math.floor((size-1)*v),1,1).data;
+       return Array.from(rgba.slice(0,3));
+     });
+     const final=positions.map(([u,v])=>{
+       const i=(Math.floor((height-1)*v)*width+Math.floor((width-1)*u))*4;
+       return Array.from(pixels.slice(i,i+3));
+     });
+     console.info('MEGA_BEZEL_PASS_TRACE',JSON.stringify({size,source,stages:sampled,final}));
+   }
    preview.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0);
    if(!pixels.some((v,i)=>i%4!==3&&v!==0))throw new Error('Shader returned a black/empty image');
    preparedSize=size;preparedStyle=reflectionSelect.value;

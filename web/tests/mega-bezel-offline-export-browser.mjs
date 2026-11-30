@@ -20,7 +20,7 @@ try{
  page.on('console',msg=>{if(/Mega Bezel|MEGA_BEZEL|slangfx:|Error/.test(msg.text()))console.log(msg.type(),msg.text())});
  page.on('crash',()=>console.error('MEGA_BEZEL_PAGE_CRASH'));
  page.on('pageerror',e=>console.error('Browser exception',e.stack));
- await page.goto('http://localhost:8765/web/demo/offline-mega-bezel.html');
+ await page.goto('http://localhost:8765/web/demo/offline-mega-bezel.html?probe=1');
  await page.locator('#file').setInputFiles(sample);
  await page.waitForFunction(()=>!document.querySelector('#prepare').disabled,{},{timeout:30_000});
  await page.locator('#size').selectOption(String(size));
