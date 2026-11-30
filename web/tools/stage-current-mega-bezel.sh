@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # The new preview is isolated. Production v5 and the pinned old preview stay untouched.
-revision=6d0e909fa7eb67887405a29f767078f162b6bf80
+revision=aa85e5e5ac6c97ccc31f6cde5428b9fbd7fa6ffb
 shader_revision=6d0e909fa7eb67887405a29f767078f162b6bf80
 bundle_run=46334818719
 run_status="$(gh api repos/ralphistic/slangfx/actions/runs/$bundle_run)"
