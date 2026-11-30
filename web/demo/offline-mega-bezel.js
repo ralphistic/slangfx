@@ -102,13 +102,13 @@ async function prepare() {
      if(!r.ok)throw new Error('Cannot load shader file '+path+' (HTTP '+r.status+')');
      return r;
    };
-   // Dedicated GPU canvas for direct VideoFrame capture; preview remains 2D.
+   // Headless GPU rendering avoids swapchain presentation; encode via a 2D canvas.
    encodeCanvas=document.createElement('canvas');
    encodeCanvas.width=encodeCanvas.height=size;
    globalThis.__slangfxMegaDebug=true;
    console.info('MEGA_BEZEL_PREP_STAGE','create-device');
    fx=await SlangFx.create({
-     canvas:encodeCanvas,
+     canvas:null,
      precompiledModules:bundle.modules,
      readFile:async path=>(await get(path)).text(),
      readImage:async path=>createImageBitmap(await (await get(path)).blob()),
@@ -139,7 +139,7 @@ async function prepare() {
    preview.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0);
    if(!pixels.some((v,i)=>i%4!==3&&v!==0))throw new Error('Shader returned a black/empty image');
    preparedSize=size;preparedStyle=reflectionSelect.value;
-   setStatus('Ready: '+size+' × '+size+', 30 FPS. GPU canvas encoding enabled.\nOriginal AAC preservation available.');
+   setStatus('Ready: '+size+' × '+size+', 30 FPS. Headless GPU rendering with pixel readback.\nOriginal AAC preservation available.');
  }catch(error){
    console.error('[Mega Bezel shader preparation error]',error?.stack||error);
    setStatus('Preparation failed: '+(error.message||String(error)));
@@ -212,6 +212,8 @@ async function exportMP4() {
      tick=performance.now();fx.render(sourceCanvas,i/30,true);
      await fx.device.queue.onSubmittedWorkDone();timings.gpuReadback+=performance.now()-tick;
      checkAborted();tick=performance.now();
+     const {pixels,width,height}=await fx.readPixels();
+     encodeCanvas.getContext('2d',{alpha:false}).putImageData(new ImageData(pixels,width,height),0,0);
      const frame=new VideoFrame(encodeCanvas,{
        timestamp:plan.timestampUs(i),duration:plan.durationUs(i),
      });
