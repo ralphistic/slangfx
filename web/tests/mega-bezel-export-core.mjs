@@ -38,6 +38,9 @@ assert.match(js,/HSM_INTRO_WHEN_TO_SHOW/);
 assert.match(js,/HSM_REFLECT_GLOBAL_AMOUNT/);
 assert.match(js,/new VideoFrame\(encodeCanvas/);
 assert.match(js,/encoder\.flush\(\)/);
+assert.match(js,/navigator\.wakeLock\.request\('screen'\)/);
+assert.match(js,/await releaseScreenAwake\(\)/);
+assert.match(js,/if\(i===0\|\|i%10===0\)setStatus/);
 assert.match(js,/writer\.abort\(\)/);
 assert.doesNotMatch(js,/\bimport\s*(?:\(|.*from)\s*['\"][^'\"]*(?:app-v5\.js|offline-v5\.html)/);
 

@@ -30,6 +30,26 @@ const PRESET='shaders/upstream/bezel/Mega_Bezel/Presets/MBZ__3__STD.slangp';
 let inputURL=null,fx=null,encodeCanvas=null,sourceCanvas=null,sourceContext=null,preparedSize=0,preparedStyle='';
 let toolchainPromise=null,busy=false,cancelRequested=false,activeWriter=null,deviceLost=null;
 let renderBackend='gpu-canvas';
+// Request a screen wake lock on iPhone so a long shader export is not
+// interrupted by ordinary display sleep. Denial is nonfatal.
+let screenWakeLock=null;
+async function holdScreenAwake(){
+ if(!navigator.wakeLock||document.visibilityState!=='visible'||screenWakeLock)return;
+ try{
+   const lock=await navigator.wakeLock.request('screen');
+   screenWakeLock=lock;
+   lock.addEventListener('release',()=>{if(screenWakeLock===lock)screenWakeLock=null;});
+ }catch(error){console.warn('MEGA_BEZEL_WAKE_LOCK_UNAVAILABLE',String(error));}
+}
+async function releaseScreenAwake(){
+ const lock=screenWakeLock;
+ screenWakeLock=null;
+ if(lock)try{await lock.release();}catch{}
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='visible'&&busy&&!screenWakeLock)
+   void holdScreenAwake();
+});
 const setStatus=message=>{status.textContent=message;console.info('[Mega Bezel export]',message);};
 const delay=()=>new Promise(resolve=>setTimeout(resolve,0));
 function updateButtons() {
@@ -85,6 +105,7 @@ async function configureOriginalReflection() {
 async function prepare() {
  if(busy)return;
  busy=true;cancelRequested=false;deviceLost=null;updateButtons();
+ await holdScreenAwake();
  const oldTime=video.currentTime;
  try {
    if(!navigator.gpu)throw new Error('This browser does not expose WebGPU. Try an iOS/browser version that supports it.');
@@ -250,7 +271,7 @@ async function prepare() {
    await clearEngine();
  }finally {
    try{await seekTo(Math.min(oldTime,video.duration-0.000001));}catch{}
-   busy=false;updateButtons();
+   busy=false;await releaseScreenAwake();updateButtons();
  }
 }
 async function chooseEncoding(size) {
@@ -265,6 +286,7 @@ async function chooseEncoding(size) {
 async function exportMP4() {
  if(busy||!fx||!Number.isFinite(video.duration))return;
  busy=true;cancelRequested=false;clearCompletedMP4();updateButtons();
+ await holdScreenAwake();
  progress.value=0;
  let encoder=null,writer=null,opfs=null,handle=null,filename=null,writeQueue=Promise.resolve();
  let failure=null,encodedCount=0,completed=0;
@@ -309,7 +331,7 @@ async function exportMP4() {
      checkAborted();
      if(failure)throw failure;
      const time=plan.sampleSec(i);
-     setStatus('Seeking and rendering frame '+(i+1)+' / '+plan.count);
+     if(i===0||i%10===0)setStatus('Seeking and rendering frame '+(i+1)+' / '+plan.count);
      tick=performance.now();await seekTo(time);timings.seek+=performance.now()-tick;
      checkAborted();
      tick=performance.now();drawCurrentFrame();timings.draw+=performance.now()-tick;
@@ -384,7 +406,7 @@ async function exportMP4() {
    }
    activeWriter=null;
    try{if(!cancelRequested)await seekTo(Math.min(previousTime,video.duration-0.000001));}catch{}
-   busy=false;cancelRequested=false;updateButtons();
+   busy=false;cancelRequested=false;await releaseScreenAwake();updateButtons();
  }
 }
 fileInput.addEventListener('change',async()=>{
