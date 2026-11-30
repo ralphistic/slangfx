@@ -6,7 +6,13 @@ const size=Number(process.env.SIZE||512);
 const seconds=Number(process.env.SECONDS||0.2);
 if(![512,2048].includes(size)||seconds<=0)throw Error('Invalid export benchmark parameters');
 if(readFileSync(sample).length<2000)throw Error('Synthetic source video was not generated');
-const browser=await chromium.launch({args:['--enable-unsafe-webgpu','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-vulkan-surface']});
+// Headless Linux cannot reliably present a WebGPU canvas swapchain.
+const headed=process.env.MEGA_BEZEL_HEADED==='1';
+const gpuArgs=headed
+ ? ['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--use-vulkan=swiftshader','--use-webgpu-adapter=swiftshader','--disable-vulkan-surface']
+ : ['--enable-unsafe-webgpu','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-vulkan-surface'];
+console.log('MEGA_BEZEL_TEST_BROWSER',headed?'headed-vulkan-swiftshader':'headless-swiftshader');
+const browser=await chromium.launch({headless:!headed,args:gpuArgs});
 try{
  const page=await browser.newPage({acceptDownloads:true});
  let translatorRequests=0;

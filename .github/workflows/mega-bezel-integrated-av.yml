@@ -65,10 +65,12 @@ jobs:
           SAMPLE_VIDEO: /tmp/mega-bezel-benchmark-source.mp4
           SIZE: '${{ matrix.size }}'
           SECONDS: '0.2'
+          MEGA_BEZEL_HEADED: '1'
         run: |
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xauth libvulkan1 mesa-vulkan-drivers; fi
           python3 -m http.server 8765 >/tmp/mb-export-server.log 2>&1 &
           curl --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 -fsS http://localhost:8765/web/demo/offline-mega-bezel.html >/dev/null
-          node web/tests/mega-bezel-offline-export-browser.mjs
+          xvfb-run -a node web/tests/mega-bezel-offline-export-browser.mjs
       - name: Verify decoded H264 frames and changing visible content
         run: |
           python3 - <<'PY'
